@@ -15,54 +15,6 @@ function section(source, startMarker, endMarker) {
   return source.slice(start, end);
 }
 
-function objectLiterals(source) {
-  const objects = [];
-  let depth = 0;
-  let start = -1;
-  let quote = "";
-  let escaped = false;
-
-  for (let index = 0; index < source.length; index += 1) {
-    const char = source[index];
-    if (quote) {
-      if (escaped) escaped = false;
-      else if (char === "\\") escaped = true;
-      else if (char === quote) quote = "";
-      continue;
-    }
-    if (char === '"' || char === "'" || char === "`") {
-      quote = char;
-      continue;
-    }
-    if (char === "{") {
-      if (depth === 0) start = index;
-      depth += 1;
-    } else if (char === "}") {
-      depth -= 1;
-      if (depth === 0 && start >= 0) objects.push(source.slice(start, index + 1));
-    }
-  }
-  return objects;
-}
-
-function stringField(object, field) {
-  return object.match(new RegExp(`\\b${field}:\\s*"((?:\\\\.|[^"\\\\])*)"`))?.[1] || "";
-}
-
-function stringArrayField(object, field) {
-  const body = object.match(new RegExp(`\\b${field}:\\s*\\[([\\s\\S]*?)\\]`))?.[1] || "";
-  return [...body.matchAll(/"((?:\\.|[^"\\])*)"/g)].map((match) => match[1]);
-}
-
-function illustrationArrayField(object) {
-  const body = object.match(/\billustrations:\s*\[([\s\S]*?)\]\s*,\s*steps:/)?.[1] || "";
-  return objectLiterals(body).map((item) => ({
-    type: stringField(item, "type"),
-    alt: stringField(item, "alt"),
-    caption: stringField(item, "caption"),
-  }));
-}
-
 async function helpSource() {
   const data = await readFile(helpDataUrl, "utf8");
   const helpKnowledge = JSON.parse(await readFile(helpTopicsUrl, "utf8"));
@@ -80,21 +32,6 @@ async function helpSource() {
 function parseScreenshots(source) {
   return [...source.matchAll(/^\s*(?:"([^"]+)"|([A-Za-z][\w-]*)):\s*new URL\("\.\.\/assets\/help\/screenshots\/([^"]+)"/gm)]
     .map((match) => ({ key: match[1] || match[2], file: match[3] }));
-}
-
-function parseTopics(source) {
-  return objectLiterals(source).map((object) => ({
-    id: stringField(object, "id"),
-    categoryId: stringField(object, "categoryId"),
-    title: stringField(object, "title"),
-    summary: stringField(object, "summary"),
-    illustration: stringField(object, "illustration"),
-    illustrationAlt: stringField(object, "illustrationAlt"),
-    illustrationCaption: stringField(object, "illustrationCaption"),
-    illustrations: illustrationArrayField(object),
-    steps: stringArrayField(object, "steps"),
-    tips: stringArrayField(object, "tips"),
-  }));
 }
 
 test("help center has five valid categories and 29 complete topics with valid screenshot coverage", async () => {

@@ -413,6 +413,7 @@ function createWorkspaceSearchIndex({
         errors.push({ path: filePath, code: String(error?.code || "READ_FAILED"), message: String(error?.message || error) });
       }
     }
+    if (signal?.aborted) return { canceled: true, indexed: records.size, errors };
     records = next;
     await persistCache();
     lastRefresh = new Date().toISOString();

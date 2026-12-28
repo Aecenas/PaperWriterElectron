@@ -1,5 +1,6 @@
 const nativeFs = require("node:fs");
 const fs = require("node:fs/promises");
+const { copyToTemporaryFile, discardPartialFile } = require("./temporary-files.cjs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 
@@ -266,7 +267,7 @@ async function ensureLibrary(rootPath, {
     await assertResolvedInside(paths.root, directory, { fsApi, pathApi, platform });
   }
 
-  let manifest = null;
+  let manifest;
   const manifestStat = await lstatOrNull(paths.manifestPath, fsApi);
   if (manifestStat) {
     if (!manifestStat.isFile() || manifestStat.isSymbolicLink() || manifestStat.size > SOURCE_JSON_MAX_BYTES) {
@@ -663,11 +664,11 @@ function createResearchLibraryManager({
       if (sourceStat.size > importFileMaxBytes) throw new Error("导入文件超过 512MB 安全上限");
       const targetPath = await uniqueImportPath(targetDirectory.path, pathApi.basename(sourcePath));
       const tempPath = pathApi.join(targetDirectory.path, `.${pathApi.basename(targetPath)}.${createId()}.importing`);
+      await copyToTemporaryFile(fsApi, sourcePath, tempPath);
       try {
-        await fsApi.copyFile(sourcePath, tempPath, nativeFsApi.constants?.COPYFILE_EXCL || nativeFs.constants.COPYFILE_EXCL);
         await fsApi.rename(tempPath, targetPath);
       } catch (error) {
-        await fsApi.rm(tempPath, { force: true }).catch(() => {});
+        await discardPartialFile(fsApi, tempPath);
         throw error;
       }
       const relativePath = pathApi.relative(paths.root, targetPath).replace(/\\/g, "/");

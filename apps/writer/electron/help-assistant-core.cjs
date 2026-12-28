@@ -141,7 +141,7 @@ function titleFromQuestion(question) {
 function normalizeSearchText(value) {
   return cleanText(value)
     .toLocaleLowerCase("zh-CN")
-    .replace(/[\[\]{}()（）【】<>《》“”‘’`*_#|:：,，。.!！?？;；/\\-]+/g, " ")
+    .replace(/[[\]{}()（）【】<>《》“”‘’`*_#|:：,，。.!！?？;；/\\-]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }

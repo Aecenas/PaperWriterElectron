@@ -273,9 +273,24 @@ export function createWorkspaceFileController({
     return tabId;
   };
 
+  const readSelectedDocument = async (select, action) => {
+    try {
+      const result = await select();
+      if (result?.canceled && !result.error) return undefined;
+      if (result?.canceled || !result?.document) {
+        showStatus(`${action}失败：${result?.error || "没有读取到文档内容"}`, "warning");
+        return undefined;
+      }
+      return result;
+    } catch (error) {
+      showStatus(`${action}失败：${error?.message || "无法读取文件"}`, "warning");
+      return undefined;
+    }
+  };
+
   const openDocument = async () => {
-    const result = await ioPort.openDocument();
-    if (result?.canceled) return undefined;
+    const result = await readSelectedDocument(() => ioPort.openDocument(), "打开");
+    if (!result) return undefined;
     const tabId = documentPort.addOrActivate(
       result.document,
       result.path,
@@ -291,8 +306,8 @@ export function createWorkspaceFileController({
   };
 
   const importDocument = async () => {
-    const result = await ioPort.importDocument();
-    if (result?.canceled || !result?.document) return undefined;
+    const result = await readSelectedDocument(() => ioPort.importDocument(), "导入");
+    if (!result) return undefined;
     const tabId = documentPort.addOrActivate(
       result.document,
       "",
@@ -559,13 +574,38 @@ export function createWorkspaceFileController({
     fallbackFolderPath = "",
     result,
     snapshot = [],
+    promptedRevisions,
   } = {}) => {
     if (!entry?.path || !result?.ok) return undefined;
-    const removedTabs = snapshot.filter((tab) => pathIsSameOrInside(tab.path, entry.path));
-    if (removedTabs.length) {
-      let remainingTabs = snapshot.filter(
-        (tab) => !pathIsSameOrInside(tab.path, entry.path),
-      );
+    const removedTabs = [];
+    const detachedIds = new Set();
+    let remainingTabs = [];
+    for (const tab of snapshot) {
+      if (!pathIsSameOrInside(tab.path, entry.path)) {
+        remainingTabs.push(tab);
+        continue;
+      }
+      // The file is gone. Keep later edits without recreating the deleted path.
+      if (tab.dirty && promptedRevisions && (
+        !promptedRevisions.has(tab.id) || promptedRevisions.get(tab.id) !== tab.snapshotRevision
+      )) {
+        detachedIds.add(tab.id);
+        revisionPort.commitDiskRevision(tab.id, null);
+        tabLifecyclePort.detachDocument?.(tab);
+        remainingTabs.push({
+          ...tab,
+          path: "",
+          diskRevision: null,
+          externalChanged: false,
+          recoverySourcePath: "",
+          recoveryBaseRevision: null,
+          recoveryRevision: null,
+        });
+      } else {
+        removedTabs.push(tab);
+      }
+    }
+    if (removedTabs.length || detachedIds.size) {
       const rightSplitTabId = groupPort.read?.().rightSplitTabId;
       if (
         rightSplitTabId
@@ -579,7 +619,11 @@ export function createWorkspaceFileController({
       }
       documentPort.commitTabs(remainingTabs);
       removedTabs.forEach((tab) => tabLifecyclePort.releaseRuntime?.(tab.id));
-      if (removedTabs.some((tab) => tab.id === documentPort.read().activeTabId)) {
+      const activeId = documentPort.read().activeTabId;
+      if (detachedIds.has(activeId)) {
+        documentPort.commitCurrentPath("");
+        sessionPort.commitPatch?.({ activePath: "" });
+      } else if (removedTabs.some((tab) => tab.id === activeId)) {
         const nextTab = remainingTabs[0];
         documentPort.commitActiveTab(nextTab.id);
         documentPort.applyDocument(
@@ -599,7 +643,11 @@ export function createWorkspaceFileController({
     await refreshTreeAfterEntryChange(
       result.folderPath || fallbackFolderPath || folderPort.readState().path,
     );
-    showStatus("已删除", "success");
+    if (detachedIds.size) {
+      showStatus("已删除，删除期间的修改已保留为未保存的信笺", "warning");
+    } else {
+      showStatus("已删除", "success");
+    }
     return result;
   };
 

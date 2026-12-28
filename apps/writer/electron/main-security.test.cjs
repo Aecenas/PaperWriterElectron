@@ -15,14 +15,6 @@ async function applicationIpcSource() {
   return fs.readFile(path.join(__dirname, "application-ipc.cjs"), "utf8");
 }
 
-async function aiConfigIpcSource() {
-  return fs.readFile(path.join(__dirname, "ai-config-ipc.cjs"), "utf8");
-}
-
-async function aiGenerationIpcSource() {
-  return fs.readFile(path.join(__dirname, "ai-generation-ipc.cjs"), "utf8");
-}
-
 async function aiConfigRuntimeSource() {
   return fs.readFile(path.join(__dirname, "ai-config-runtime.cjs"), "utf8");
 }
@@ -55,10 +47,6 @@ async function documentStorageRuntimeSource() {
     path.join(__dirname, "document-storage-runtime.cjs"),
     "utf8",
   );
-}
-
-async function autosaveIpcSource() {
-  return fs.readFile(path.join(__dirname, "autosave-ipc.cjs"), "utf8");
 }
 
 async function resourceIpcSource() {

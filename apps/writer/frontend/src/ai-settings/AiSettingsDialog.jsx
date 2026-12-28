@@ -5,6 +5,7 @@ import { groupTestedAiProviders } from "../ai-provider-selector.js";
 import {
   aiApplyResolverEditableRequestParams,
   aiModelCapabilities,
+  aiRequestParamsEqual,
   aiRequestParamsWithProviderDefaults,
   aiTaskRequestParamsForEditor,
   normalizeUiAiRequestParams,
@@ -536,8 +537,11 @@ export function AiSettingsDialog({ open, embedded = false, initialPanel = "provi
     const existingModel = modelEditor.mode === "edit"
       ? providerDraft.models.find((model) => model.id === modelEditor.modelId)
       : null;
-    const requestParamsChanged = !existingModel || !aiRequestParamsEqual(existingModel.requestParams, parsedParams.requestParams);
-    const modelChanged = !existingModel || existingModel.model !== modelValue || requestParamsChanged;
+    // The editor displays inherited defaults. A rename must keep them implicit and preserve the connection test.
+    const modelChanged = !existingModel || existingModel.model !== modelValue || !aiRequestParamsEqual(
+      aiRequestParamsWithProviderDefaults(selectedProvider, existingModel.requestParams, existingModel.model),
+      parsedParams.requestParams,
+    );
     const affectedTasks = modelChanged && existingModel
       ? AI_TASK_MODEL_DEFINITIONS.filter((task) => {
         const assignment = normalizedConfig.taskModels?.[task.id];
@@ -549,7 +553,7 @@ export function AiSettingsDialog({ open, embedded = false, initialPanel = "provi
       id: existingModel?.id || `${selectedProvider}-custom-${Date.now().toString(36)}`,
       name,
       model: modelValue,
-      requestParams: parsedParams.requestParams,
+      requestParams: modelChanged ? parsedParams.requestParams : existingModel.requestParams,
       testedOk: modelChanged ? false : existingModel?.testedOk,
       testedAt: modelChanged ? "" : existingModel?.testedAt,
       testMessage: modelChanged ? "" : existingModel?.testMessage,

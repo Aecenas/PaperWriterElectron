@@ -475,7 +475,7 @@ async function resolveSourceFile(rootPath, sourceOrId, { fsApi = fs, pathApi = p
     stat = await fsApi.stat(resolved);
   } catch (error) {
     if (error?.code === "ENOENT" || error?.code === "ENOTDIR") {
-      throw new Error("资料文件不存在，请重新定位");
+      throw new Error("资料文件不存在，请重新定位", { cause: error });
     }
     throw error;
   }

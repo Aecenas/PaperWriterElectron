@@ -191,7 +191,7 @@ function registerDocumentSaveIpcHandlers({
     saveAs,
     reservedPaths = [],
     expectedRevision = null,
-    saveOptions = {},
+    saveOptions = {}, // eslint-disable-line no-unused-vars -- Reserved IPC slot. Revision checks are unconditional.
   ) => {
     if (
       Number(document?.version || 1) > DOCUMENT_SCHEMA_VERSION

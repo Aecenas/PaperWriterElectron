@@ -137,7 +137,7 @@ function createPublicCitationLibraryRuntime({
       return normalizeState(JSON.parse(buffer.toString("utf8")));
     } catch (error) {
       if (error?.code === "ENOENT") return normalizeState();
-      if (error instanceof SyntaxError) throw new Error("公域文献库文件已损坏，未执行任何修改");
+      if (error instanceof SyntaxError) throw new Error("公域文献库文件已损坏，未执行任何修改", { cause: error });
       throw error;
     } finally {
       await handle?.close();

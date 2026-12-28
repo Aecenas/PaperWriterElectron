@@ -47,7 +47,6 @@ export function getAiPaperPresentation() {
 
 export function AiResultPane({
   document,
-  letterTemplates,
   output,
   status,
   error,
@@ -61,7 +60,7 @@ export function AiResultPane({
   manualFallbackBlockIndexes = [],
   resolverLabel,
 }) {
-  const { selectedTemplate, paperStyle } = useMemo(() => getAiPaperPresentation(), []);
+  const { paperStyle } = useMemo(() => getAiPaperPresentation(), []);
   const blocks = useMemo(() => parseAiResponseBlocks(output, assets), [assets, output]);
   const isStreaming = status === "streaming";
   const isPreparing = status === "ready";
@@ -74,7 +73,6 @@ export function AiResultPane({
       <div className="paper-viewport ai-result-viewport">
         <PageArticle
           document={document}
-          selectedTemplate={selectedTemplate}
           paperStyle={paperStyle}
           className="ai-result-sheet"
           customHeaderLayout
@@ -114,8 +112,6 @@ export function AiResultPane({
 
 export function AiChatPane({
   availableProviders = [],
-  document,
-  letterTemplates,
   messages,
   input,
   selectedTexts = [],

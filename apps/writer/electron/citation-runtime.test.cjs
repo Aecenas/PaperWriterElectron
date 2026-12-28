@@ -25,7 +25,7 @@ test("parses and exports BibTeX, RIS, and CSL JSON without Citation.js private g
   assert.equal(parsed.sources[0].citationKey, "doe2024");
   assert.equal(parsed.sources[0].doi, "10.1000/test");
   assert.equal("_graph" in parsed.sources[0].csl, false);
-  assert.match(runtime.exportSources({ sources: parsed.sources, format: "ris" }).text, /TY  - JOUR/);
+  assert.match(runtime.exportSources({ sources: parsed.sources, format: "ris" }).text, /TY {2}- JOUR/);
   assert.match(runtime.exportSources({ sources: parsed.sources, format: "bibtex" }).text, /title = \{A \{Safe\} \{Paper\}\}/);
   assert.equal(JSON.parse(runtime.exportSources({ sources: parsed.sources, format: "csl-json" }).text)[0].title, "A Safe Paper");
   assert.match(runtime.formatSources({ sources: parsed.sources }).entries[0], /^\[1\]/);

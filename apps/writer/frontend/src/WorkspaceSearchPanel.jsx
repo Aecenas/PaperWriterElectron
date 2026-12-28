@@ -161,16 +161,7 @@ export function DocumentFindWidget({
   );
 }
 
-export function WorkspaceSearchPalette({
-  query = "",
-  loading = false,
-  results = [],
-  error = "",
-  folderName = "当前文件夹",
-  onQueryChange,
-  onOpenResult,
-  onClose,
-}) {
+function useSearchResultNavigation({ query, results, onOpenResult, onClose }) {
   const inputRef = useRef(null);
   const resultRefs = useRef([]);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -214,6 +205,21 @@ export function WorkspaceSearchPalette({
       openActiveResult();
     }
   };
+  return { inputRef, resultRefs, activeIndex, setActiveIndex, handleKeyDown };
+}
+
+export function WorkspaceSearchPalette({
+  query = "",
+  loading = false,
+  results = [],
+  error = "",
+  folderName = "当前文件夹",
+  onQueryChange,
+  onOpenResult,
+  onClose,
+}) {
+  const { inputRef, resultRefs, activeIndex, setActiveIndex, handleKeyDown } =
+    useSearchResultNavigation({ query, results, onOpenResult, onClose });
 
   return (
     <div className="workspace-search-overlay dialog-scrim" onPointerDown={(event) => event.target === event.currentTarget && onClose?.()}>
@@ -370,49 +376,8 @@ export function ResearchSearchPalette({
   onCancel,
   onClose,
 }) {
-  const inputRef = useRef(null);
-  const resultRefs = useRef([]);
-  const [activeIndex, setActiveIndex] = useState(0);
-
-  useEffect(() => {
-    inputRef.current?.focus();
-    inputRef.current?.select();
-  }, []);
-
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [query, results.length]);
-
-  useEffect(() => {
-    resultRefs.current[activeIndex]?.scrollIntoView?.({ block: "nearest" });
-  }, [activeIndex]);
-
-  const openActiveResult = () => {
-    const result = results[activeIndex];
-    if (result) onOpenResult?.(result);
-  };
-
-  const handleKeyDown = (event) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      onClose?.();
-      return;
-    }
-    if (event.key === "ArrowDown" && results.length) {
-      event.preventDefault();
-      setActiveIndex((index) => (index + 1) % results.length);
-      return;
-    }
-    if (event.key === "ArrowUp" && results.length) {
-      event.preventDefault();
-      setActiveIndex((index) => (index - 1 + results.length) % results.length);
-      return;
-    }
-    if (event.key === "Enter") {
-      event.preventDefault();
-      openActiveResult();
-    }
-  };
+  const { inputRef, resultRefs, activeIndex, setActiveIndex, handleKeyDown } =
+    useSearchResultNavigation({ query, results, onOpenResult, onClose });
 
   return (
     <div className="workspace-search-overlay research-search-overlay dialog-scrim" onPointerDown={(event) => event.target === event.currentTarget && onClose?.()}>

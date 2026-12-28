@@ -1,14 +1,16 @@
 {
   "name": "paperwriter-frontend",
-  "version": "1.2.3",
+  "version": "1.2.5",
   "private": true,
   "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5174",
+    "lint": "cd ../../.. && eslint --config apps/writer/frontend/eslint.config.mjs apps/writer scripts --max-warnings=0",
     "test": "node --test \"src/**/*.test.js\"",
     "test:e2e": "npm run build && playwright test",
     "test:e2e:only": "playwright test",
+    "test:visual": "playwright test --config=playwright.visual.config.js",
     "test:electron-smoke": "node scripts/electron-smoke.mjs",
     "test:e2e:install": "playwright install chromium",
     "build": "vite build",
@@ -50,6 +52,11 @@
     "vite": "^7.3.8"
   },
   "devDependencies": {
-    "@playwright/test": "1.62.0"
+    "@babel/parser": "7.29.7",
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.62.0",
+    "eslint": "10.17.0",
+    "globals": "17.15.1",
+    "playwright": "1.62.0"
   }
 }

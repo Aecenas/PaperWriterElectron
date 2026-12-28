@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { createAiCollaborationRuntime } = require("./ai-collaboration-runtime.cjs");
+const { readDiskRevision } = require("./document-revision.cjs");
 
 function inside(root, target) {
   const relative = path.relative(path.resolve(root), path.resolve(target));
@@ -14,7 +15,7 @@ function inside(root, target) {
 async function runtimeHarness(root, overrides = {}) {
   const runtime = createAiCollaborationRuntime({
     completeTask: overrides.completeTask || (async () => ({ text: "{}", model: {} })),
-    fs,
+    fs: overrides.fs || fs,
     path,
     createHash: crypto.createHash,
     randomUUID: crypto.randomUUID,
@@ -32,7 +33,7 @@ async function runtimeHarness(root, overrides = {}) {
     loadPaperDocument: async (filePath) => JSON.parse(await fs.readFile(filePath, "utf8")),
     savePaperDocument: async (filePath, document) => {
       await fs.writeFile(filePath, JSON.stringify(document), "utf8");
-      return { document, diskRevision: { size: JSON.stringify(document).length, mtimeMs: 1, sha256: "a".repeat(64) } };
+      return { document, diskRevision: await readDiskRevision(filePath) };
     },
     authorizeDocumentPath: async () => {},
     normalizeDocument: (document) => document,
@@ -206,4 +207,78 @@ test("restored collaboration review becomes stale when a read source changed on 
   assert.equal(stale.ok, true);
   assert.equal(stale.stale, true);
   assert.match(stale.message, /外部修改|版本已变化/);
+});
+
+test("collaboration rolls back only files it published when a target appears after preparation", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperwriter-collaboration-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const facade = await runtimeHarness(root);
+  const prepared = await facade.prepareCommit({
+    workspaceRoot: root,
+    outputs: ["first.letterpaper", "occupied.letterpaper"].map((fileName) => ({
+      fileName, html: "<p>Derived</p>",
+    })),
+  });
+  const occupied = path.join(root, "occupied.letterpaper");
+  await fs.writeFile(occupied, "External draft");
+
+  await assert.rejects(facade.commitPrepared(prepared.commitId), /文件已存在/);
+  assert.deepEqual(await fs.readdir(root), ["occupied.letterpaper"]);
+  assert.equal(await fs.readFile(occupied, "utf8"), "External draft");
+});
+
+test("unsupported hard links roll back partial collaboration output and its staging files", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperwriter-collaboration-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  let links = 0;
+  const facade = await runtimeHarness(root, {
+    fs: {
+      ...fs,
+      async link(source, target) {
+        if (++links === 2) throw Object.assign(new Error("unsupported"), { code: "EOPNOTSUPP" });
+        return fs.link(source, target);
+      },
+    },
+  });
+  const prepared = await facade.prepareCommit({
+    workspaceRoot: root,
+    outputs: ["first.letterpaper", "second.letterpaper"].map((fileName) => ({
+      fileName, html: "<p>Derived</p>",
+    })),
+  });
+  await assert.rejects(facade.commitPrepared(prepared.commitId), /支持硬链接/);
+  assert.equal(links, 2);
+  assert.deepEqual(await fs.readdir(root), []);
+});
+
+test("startup rolls back interrupted hard links and preserves independent files and old journal targets", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperwriter-collaboration-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const facade = await runtimeHarness(root);
+  const prepared = await facade.prepareCommit({
+    workspaceRoot: root,
+    outputs: ["ours.letterpaper", "external.letterpaper", "edited.letterpaper"].map((fileName) => ({
+      fileName, html: "<p>Derived</p>",
+    })),
+  });
+  const journalPath = path.join(root, `${prepared.commitId}.json`);
+  const journal = JSON.parse(await fs.readFile(journalPath, "utf8"));
+  journal.status = "committing";
+  await fs.writeFile(journalPath, JSON.stringify(journal));
+  await fs.link(journal.outputs[0].tempPath, journal.outputs[0].targetPath);
+  await fs.writeFile(journal.outputs[1].targetPath, "External draft");
+  await fs.link(journal.outputs[2].tempPath, journal.outputs[2].targetPath);
+  await fs.writeFile(journal.outputs[2].targetPath, "Edited after publishing");
+
+  const oldTarget = path.join(root, "legacy.letterpaper");
+  await fs.writeFile(oldTarget, "Legacy draft");
+  await fs.writeFile(path.join(root, "ai-collaboration-commit.json"), JSON.stringify({
+    status: "committing",
+    outputs: [{ targetPath: oldTarget }],
+  }));
+
+  await runtimeHarness(root);
+  assert.deepEqual((await fs.readdir(root)).sort(), ["edited.letterpaper", "external.letterpaper", "legacy.letterpaper"]);
+  assert.equal(await fs.readFile(journal.outputs[1].targetPath, "utf8"), "External draft");
+  assert.equal(await fs.readFile(journal.outputs[2].targetPath, "utf8"), "Edited after publishing");
 });

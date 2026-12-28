@@ -47,8 +47,13 @@ function runResearchExtractionWorker(
       if (settled) return;
       settled = true;
       signal?.removeEventListener?.("abort", handleAbort);
-      worker.removeAllListeners?.();
-      await worker.terminate?.().catch?.(() => {});
+      try {
+        await worker.terminate?.();
+      } catch {
+        // Preserve the original extraction result or error.
+      } finally {
+        worker.removeAllListeners?.();
+      }
       if (error) reject(error);
       else resolve(result);
     };
@@ -60,7 +65,7 @@ function runResearchExtractionWorker(
       void finish(error);
     });
     worker.once("exit", (code) => {
-      if (!settled && code !== 0) {
+      if (!settled) {
         void finish(new Error(`资料全文提取进程异常退出（${code}）`));
       }
     });
@@ -78,14 +83,12 @@ function runResearchExtractionWorker(
         void finish(null, message.result || {});
       }
     });
-    const transferBuffer = exactTransferBuffer(payload?.bytes);
-    worker.postMessage(
-      {
-        ...payload,
-        bytes: transferBuffer,
-      },
-      [transferBuffer],
-    );
+    try {
+      const transferBuffer = exactTransferBuffer(payload?.bytes);
+      worker.postMessage({ ...payload, bytes: transferBuffer }, [transferBuffer]);
+    } catch (error) {
+      void finish(error);
+    }
   });
 }
 

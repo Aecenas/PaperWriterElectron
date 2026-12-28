@@ -508,7 +508,7 @@ test("round-trips professional nodes through rendered DOCX images and v3 source 
   assert.equal(imported.warnings.some((entry) => entry.code === "professional-docx-restore-partial"), false);
   assert.match(imported.document.html, /data-type="inline-math" data-latex="a&lt;b &amp;&amp; c&gt;d; literal=&amp;lt;x&amp;gt;"/);
   assert.match(imported.document.html, /data-type="paper-code" data-code-language="javascript" data-code-wrap="false"/);
-  assert.match(imported.document.html, /if \(a &lt; b\) \{\n  answer \+= 1;\n\}\nconst entity = &quot;&amp;lt;literal&amp;gt;&quot;;/);
+  assert.match(imported.document.html, /if \(a &lt; b\) \{\n {2}answer \+= 1;\n\}\nconst entity = &quot;&amp;lt;literal&amp;gt;&quot;;/);
   assert.match(imported.document.html, new RegExp(`data-type="block-math"[^>]+data-equation-id="${equationId}"[^>]+data-equation-label="energy"[^>]+data-equation-numbering="true"`));
   assert.match(imported.document.html, new RegExp(`data-type="paper-equation-reference" data-equation-id="${equationId}"`));
   assert.match(imported.document.html, new RegExp(`data-type="paper-mermaid"[^>]+data-diagram-id="${diagramId}"[^>]+data-mermaid-source="flowchart LR\\nA--&gt;B"[^>]+data-caption="流程"`));
@@ -837,6 +837,28 @@ test("DOCX writes real line breaks for hard breaks and multiline code", async ()
   assert.match(converted.value, /First<br\s*\/>/);
   assert.match(converted.value, /Second<br\s*\/>Third/);
   assert.match(converted.value, /print\(1\)<br\s*\/><br\s*\/>print\(2\)/);
+});
+
+test("DOCX preserves nested list levels, numbering restarts, and explicit start values", async () => {
+  const interchange = createDocumentInterchange({ docx: require("docx") });
+  const html = [
+    '<ol><li><p>First</p><ol start="4"><li><p>Nested</p><ul><li><p>Bullet</p></li></ul></li></ol></li><li><p>Second</p></li></ol>',
+    '<p>Separator</p><ol><li><p>Restart</p></li></ol>',
+  ].join("");
+  const exported = await interchange.exportDocument({ format: "docx", document: { html } });
+  const zip = await JSZip.loadAsync(exported.buffer);
+  const xml = await zip.file("word/document.xml").async("string");
+  const numbering = await zip.file("word/numbering.xml").async("string");
+  const items = [...xml.matchAll(/<w:p>[\s\S]*?<\/w:p>/g)].flatMap(([paragraph]) => {
+    const match = paragraph.match(/<w:ilvl w:val="(\d+)"\/><w:numId w:val="(\d+)"\/>/);
+    return match ? [{ level: Number(match[1]), id: match[2] }] : [];
+  });
+  assert.deepEqual(items.map(({ level }) => level), [0, 1, 2, 0, 0]);
+  assert.equal(items[0].id, items[3].id);
+  assert.equal(new Set(items.map(({ id }) => id)).size, 4);
+  assert.match(numbering, /<w:lvl w:ilvl="1"[^>]*><w:start w:val="4"\/><w:numFmt w:val="decimal"\/>/);
+  assert.match(numbering, /<w:lvl w:ilvl="2"[^>]*><w:start w:val="1"\/><w:numFmt w:val="bullet"\/><w:lvlText w:val="•"\/>/);
+  assert.deepEqual(exported.warnings, []);
 });
 
 test("uses injected docx constructors for headings, lists, tables, page breaks and inline images", async () => {

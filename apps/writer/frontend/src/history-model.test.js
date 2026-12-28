@@ -208,14 +208,10 @@ test("App supplies history preparation and restores focus for tab and canvas ent
     new URL("./App.jsx", import.meta.url),
     "utf8",
   );
-  assert.match(
-    source,
-    /onPrepareOperation=\{handlePrepareDocumentHistoryOperation\}/,
-  );
-  assert.match(source, /showConfirmDialog=\{showConfirmDialog\}/);
-  assert.match(source, /returnFocusRef=\{historyReturnFocusRef\}/);
-  assert.match(
-    source,
-    /onOpenHistory=\{\(\) => handleOpenDocumentHistory\([\s\S]*rightSplitEditor\?\.view\?\.dom[\s\S]*editor\?\.view\?\.dom/,
-  );
+  const overlays = readFileSync(new URL("./controllers/document-overlays.js", import.meta.url), "utf8");
+  assert.match(source, /<DocumentHistoryDialog \{\.\.\.historyProps\}/);
+  assert.match(overlays, /onPrepareOperation: handlePrepareDocumentHistoryOperation/);
+  assert.match(overlays, /showConfirmDialog,/);
+  assert.match(overlays, /returnFocusRef: historyReturnFocusRef/);
+  assert.match(overlays, /onOpenHistory:[\s\S]*secondary \? rightSplitEditor : editor\)\?\.view\?\.dom/);
 });

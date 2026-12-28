@@ -109,7 +109,7 @@ test("normalizes relative paths and entry names without permitting absolute, tra
   }
 });
 
-test("lists folders before files, hides .jianjian, skips links, and classifies safe external types", async (context) => withLibrary(async ({ sandbox, rootPath, manager }) => {
+test("lists folders before files, hides .jianjian, skips links, and classifies safe external types", async () => withLibrary(async ({ sandbox, rootPath, manager }) => {
   const selected = await manager.selectRoot(rootPath);
   await fs.mkdir(path.join(rootPath, "乙目录"));
   await fs.mkdir(path.join(rootPath, "甲目录"));
@@ -128,7 +128,7 @@ test("lists folders before files, hides .jianjian, skips links, and classifies s
   assert.equal(listed.entries.some((entry) => entry.name === ".jianjian"), false);
 }));
 
-test("enforces the directory entry safety limit", async () => withLibrary(async ({ rootPath, manager }) => {
+test("enforces the directory entry safety limit", async () => withLibrary(async ({ rootPath }) => {
   const limited = createResearchLibraryManager({
     userDataPath: path.join(path.dirname(rootPath), "limited-user-data"),
     directoryEntryLimit: 2,
@@ -138,6 +138,23 @@ test("enforces the directory entry safety limit", async () => withLibrary(async 
   await Promise.all(["a", "b", "c"].map((name) => fs.writeFile(path.join(rootPath, `${name}.txt`), name)));
   await assert.rejects(() => limited.listFolder(selected.libraryId, ""), /超过 2 项/);
 }));
+
+test("import never removes a previous pending copy after an exclusive copy collision", async () => {
+  const fsApi = Object.create(fs);
+  let existing;
+  fsApi.copyFile = async (source, target, flags) => {
+    existing = target;
+    await fs.writeFile(target, "pending");
+    await fs.copyFile(source, target, flags);
+  };
+  await withLibrary(async ({ sandbox, rootPath, manager }) => {
+    const { libraryId } = await manager.selectRoot(rootPath);
+    const source = path.join(sandbox, "file.txt");
+    await fs.writeFile(source, "incoming");
+    await assert.rejects(manager.importFiles(libraryId, "", [source]), { code: "EEXIST" });
+    assert.equal(await fs.readFile(existing, "utf8"), "pending");
+  }, { fsApi });
+});
 
 test("creates folders and imports copies with deterministic collision suffixes", async () => withLibrary(async ({ sandbox, rootPath, manager }) => {
   const selected = await manager.selectRoot(rootPath);

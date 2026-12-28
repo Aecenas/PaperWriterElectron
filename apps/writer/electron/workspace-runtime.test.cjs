@@ -85,8 +85,12 @@ function createHarness() {
     calls.cachePaths.push([rootPath, cachePath]);
     const index = {
       rootPath,
-      async initialize() {
+      async initialize({ signal }) {
         calls.indexInitializes.push(rootPath);
+        if (state.initializeGate) {
+          state.initializeGate.started.resolve(signal);
+          await state.initializeGate.release.promise;
+        }
       },
       async refresh() {
         calls.indexRefreshes.push(rootPath);
@@ -645,6 +649,27 @@ test("folder listing preserves metadata filtering, sorting, parent access, limit
   });
   assert.equal(harness.calls.logs.at(-1)[0], "folder:list:error");
   assert.equal(harness.calls.logs.at(-1)[1].code, "EACCES");
+});
+
+test("concurrent searches wait for a shared initialization and shutdown drains it", async () => {
+  const harness = createHarness();
+  const gate = { started: deferred(), release: deferred() };
+  harness.state.initializeGate = gate;
+  const search = () => harness.facade.search({ folderPath: "A", query: "draft" });
+  const first = search();
+  const signal = await gate.started.promise;
+  const second = search();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(harness.calls.indexInitializes, ["A"]);
+  assert.deepEqual(harness.calls.searches, []);
+  let closed = false;
+  const pending = harness.runtime.shutdown().then(() => { closed = true; });
+  assert.equal(signal.aborted, true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(closed, false);
+  gate.release.resolve();
+  await Promise.all([pending, assert.rejects(first, { name: "AbortError" }), assert.rejects(second, { name: "AbortError" })]);
+  assert.deepEqual(harness.calls.searches, []);
 });
 
 test("shutdown invalidates pending timers, closes the watcher, and clears the active root", async () => {

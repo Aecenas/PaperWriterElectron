@@ -37,5 +37,6 @@ export function deferEditorViewUpdate(editor, key, update) {
 export function setEditorEditable(editor, editable) {
   if (!editor || editor.isDestroyed) return;
   if (deferEditorViewUpdate(editor, "editable", () => setEditorEditable(editor, editable))) return;
-  editor.setEditable(editable);
+  // Tiptap otherwise emits a document update even when only permissions change.
+  editor.setEditable(editable, false);
 }

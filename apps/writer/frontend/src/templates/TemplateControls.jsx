@@ -9,21 +9,7 @@ import {
   normalizeTemplateName,
 } from "./model.js";
 
-export function TemplatePaperPicker({ value, groups, onChange }) {
-  const rootRef = useRef(null);
-  const [open, setOpen] = useState(false);
-  const selectedGroup = groups.find((group) => group.options.some((option) => option.value === value)) || groups[0];
-  const selectedOption = groups.flatMap((group) => group.options).find((option) => option.value === value)
-    || selectedGroup?.options?.[0];
-  const [activeGroupId, setActiveGroupId] = useState(() => selectedGroup?.id || "");
-  const activeGroup = groups.find((group) => group.id === activeGroupId) || selectedGroup || groups[0];
-
-  useEffect(() => {
-    if (selectedGroup?.id) {
-      setActiveGroupId(selectedGroup.id);
-    }
-  }, [selectedGroup?.id, value]);
-
+function usePickerDismissal(rootRef, open, setOpen) {
   useEffect(() => {
     if (!open) {
       return undefined;
@@ -44,7 +30,25 @@ export function TemplatePaperPicker({ value, groups, onChange }) {
       window.document.removeEventListener("pointerdown", handlePointerDown, true);
       window.document.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [open]);
+  }, [open, rootRef, setOpen]);
+}
+
+export function TemplatePaperPicker({ value, groups, onChange }) {
+  const rootRef = useRef(null);
+  const [open, setOpen] = useState(false);
+  const selectedGroup = groups.find((group) => group.options.some((option) => option.value === value)) || groups[0];
+  const selectedOption = groups.flatMap((group) => group.options).find((option) => option.value === value)
+    || selectedGroup?.options?.[0];
+  const [activeGroupId, setActiveGroupId] = useState(() => selectedGroup?.id || "");
+  const activeGroup = groups.find((group) => group.id === activeGroupId) || selectedGroup || groups[0];
+
+  useEffect(() => {
+    if (selectedGroup?.id) {
+      setActiveGroupId(selectedGroup.id);
+    }
+  }, [selectedGroup?.id, value]);
+
+  usePickerDismissal(rootRef, open, setOpen);
 
   return (
     <div ref={rootRef} className={`template-paper-picker${open ? " open" : ""}`}>
@@ -262,27 +266,7 @@ export function TemplateHeadingColorPicker({ value, onChange, label, disabled = 
   const selectedOption = TEMPLATE_HEADING_COLOR_OPTIONS.find((option) => option.value === value)
     || TEMPLATE_HEADING_COLOR_OPTIONS[0];
 
-  useEffect(() => {
-    if (!open) {
-      return undefined;
-    }
-    const handlePointerDown = (event) => {
-      if (!rootRef.current?.contains(event.target)) {
-        setOpen(false);
-      }
-    };
-    const handleKeyDown = (event) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-      }
-    };
-    window.document.addEventListener("pointerdown", handlePointerDown, true);
-    window.document.addEventListener("keydown", handleKeyDown, true);
-    return () => {
-      window.document.removeEventListener("pointerdown", handlePointerDown, true);
-      window.document.removeEventListener("keydown", handleKeyDown, true);
-    };
-  }, [open]);
+  usePickerDismissal(rootRef, open, setOpen);
 
   return (
     <div ref={rootRef} className={`template-heading-color-picker${open ? " open" : ""}`}>

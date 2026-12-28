@@ -217,7 +217,7 @@ function SelectionAiSessionTabs({
   }, [controller, tabId]);
 
   const move = useCallback((event, index) => {
-    let nextIndex = index;
+    let nextIndex;
     if (event.key === "ArrowLeft") nextIndex = (index - 1 + sessions.length) % sessions.length;
     else if (event.key === "ArrowRight") nextIndex = (index + 1) % sessions.length;
     else if (event.key === "Home") nextIndex = 0;

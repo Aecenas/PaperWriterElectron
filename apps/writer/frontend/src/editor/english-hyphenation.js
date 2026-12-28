@@ -3,6 +3,8 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import englishHyphenation from "hyphen/en-us/index.js";
 
+import { changedTextParagraph } from "../editor-derived-state.js";
+
 const { hyphenateSync } = englishHyphenation;
 const SOFT_HYPHEN = "\u00ad";
 const ENGLISH_WORD_PATTERN = /[A-Za-z\u00ad]{5,}/g;
@@ -53,7 +55,7 @@ function textNodeAllowsHyphenation(node, parent) {
   return !node.marks?.some((mark) => mark.type.name === "code" || mark.type.name === "link");
 }
 
-export function buildEnglishHyphenationDecorationSet(doc) {
+function hyphenationDecorations(doc, base = 0) {
   const decorations = [];
   doc.descendants((node, position, parent) => {
     if (!textNodeAllowsHyphenation(node, parent)) return;
@@ -61,7 +63,7 @@ export function buildEnglishHyphenationDecorationSet(doc) {
     for (const match of node.text.matchAll(ENGLISH_WORD_PATTERN)) {
       const word = match[0];
       for (const offset of englishHyphenationBreakOffsets(word)) {
-        const breakPosition = position + match.index + offset;
+        const breakPosition = base + position + match.index + offset;
         decorations.push(Decoration.inline(
           breakPosition - 1,
           breakPosition,
@@ -71,7 +73,21 @@ export function buildEnglishHyphenationDecorationSet(doc) {
       }
     }
   });
-  return DecorationSet.create(doc, decorations);
+  return decorations;
+}
+
+export function buildEnglishHyphenationDecorationSet(doc) {
+  return DecorationSet.create(doc, hyphenationDecorations(doc));
+}
+
+export function updateEnglishHyphenation(transaction, previous) {
+  if (!transaction.docChanged) return previous;
+  const change = changedTextParagraph(transaction);
+  if (!change) return buildEnglishHyphenationDecorationSet(transaction.doc);
+  const { before, after, pos } = change;
+  const old = previous.find(pos + 1, pos + before.nodeSize - 1);
+  const mapped = previous.remove(old).map(transaction.mapping, transaction.doc);
+  return mapped.add(transaction.doc, hyphenationDecorations(after, pos + 1));
 }
 
 export const EnglishHyphenationDecorations = Extension.create({
@@ -82,11 +98,7 @@ export const EnglishHyphenationDecorations = Extension.create({
       key: ENGLISH_HYPHENATION_PLUGIN_KEY,
       state: {
         init: (_, state) => buildEnglishHyphenationDecorationSet(state.doc),
-        apply: (transaction, previous) => (
-          transaction.docChanged
-            ? buildEnglishHyphenationDecorationSet(transaction.doc)
-            : previous.map(transaction.mapping, transaction.doc)
-        ),
+        apply: updateEnglishHyphenation,
       },
       props: {
         decorations(state) {

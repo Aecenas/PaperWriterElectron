@@ -33,12 +33,11 @@ function safeUrlOrigin(value) {
 }
 
 function sanitizeDebugString(value, key = "") {
-  if (SECRET_KEY_PATTERN.test(key)) return "[REDACTED]";
-  if (CONTENT_KEY_PATTERN.test(key)) return "[CONTENT_REDACTED]";
-  if (PATH_KEY_PATTERN.test(key)) return pathToken(value);
+  if (PATH_KEY_PATTERN.test(key)) return /^\[PATH:[a-f0-9]{12}\]$/.test(value) ? value : pathToken(value);
   if (URL_KEY_PATTERN.test(key) || /^baseUrl$/i.test(key)) return safeUrlOrigin(value);
   return String(value || "")
     .slice(0, MAX_DEBUG_STRING_CHARS)
+    .replace(/(["'])(?:[a-z]:[\\/]|\\\\|\/)[^"'\r\n]+\1/gi, (quoted) => pathToken(quoted.slice(1, -1)))
     .replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [REDACTED]")
     .replace(/\b(?:sk|api)[-_][a-z0-9_-]{8,}\b/gi, "[REDACTED]")
     .replace(/(?:[a-z]:[\\/]|\\\\)[^\s"'<>|]+/gi, (pathValue) => pathToken(pathValue))
@@ -47,6 +46,10 @@ function sanitizeDebugString(value, key = "") {
 
 function sanitizeDebugLogData(value, key = "", depth = 0, seen = new WeakSet()) {
   if (value === null || value === undefined) return value ?? null;
+  // Classify the entire field before traversing it. Nested arrays and objects
+  // can carry the same private data as a string under the same key.
+  if (SECRET_KEY_PATTERN.test(key)) return "[REDACTED]";
+  if (CONTENT_KEY_PATTERN.test(key)) return "[CONTENT_REDACTED]";
   if (typeof value === "string") return sanitizeDebugString(value, key);
   if (typeof value === "number") return Number.isFinite(value) ? value : 0;
   if (typeof value === "boolean") return value;

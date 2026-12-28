@@ -8,6 +8,7 @@ const DEFAULT_ASSET_SOURCE_ALIAS_LIMIT = 10000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 60 * 60 * 1000;
 
 function createDocumentAssetsRuntime({
+  discardPartialFile,
   fs,
   nativeFs,
   path,
@@ -409,10 +410,6 @@ function createDocumentAssetsRuntime({
       const zip = await getAssetZip(sourcePath);
       const entry = zip.file(normalizedAssetPath);
       const sizes = assertZipEntryReadable(entry);
-      const releaseExtractionSlot =
-        await extractedAssetLimiter.acquire(
-          sizes.uncompressedSize,
-        );
       const cacheDir = path.join(
         stagedAssetStore.sessionDir,
         "document-assets",
@@ -430,6 +427,11 @@ function createDocumentAssetsRuntime({
         `${randomUUID()}${extension}`,
       );
       const temporaryPath = `${outputPath}.tmp`;
+      let renamed = false;
+      const releaseExtractionSlot =
+        await extractedAssetLimiter.acquire(
+          sizes.uncompressedSize,
+        );
       try {
         await pipeline(
           entry.nodeStream("nodebuffer"),
@@ -459,6 +461,7 @@ function createDocumentAssetsRuntime({
           );
         }
         await fs.rename(temporaryPath, outputPath);
+        renamed = true;
         const record = {
           filePath: outputPath,
           sourcePath,
@@ -471,10 +474,12 @@ function createDocumentAssetsRuntime({
         await pruneExtractedAssetCache();
         return { ...record };
       } catch (error) {
-        await Promise.allSettled([
-          fs.rm(temporaryPath, { force: true }),
-          fs.rm(outputPath, { force: true }),
-        ]);
+        if (renamed) {
+          extractedAssetCache.delete(key);
+          await discardPartialFile(fs, outputPath);
+        } else if (error?.code !== "EEXIST") {
+          await discardPartialFile(fs, temporaryPath);
+        }
         throw error;
       } finally {
         releaseExtractionSlot();
@@ -595,7 +600,7 @@ function createDocumentAssetsRuntime({
       return normalizedPreferred;
     }
     let index = 1;
-    let assetPath = "";
+    let assetPath;
     do {
       assetPath =
         `assets/image-${String(index).padStart(4, "0")}${extension}`;

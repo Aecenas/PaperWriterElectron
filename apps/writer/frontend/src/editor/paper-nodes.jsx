@@ -4,6 +4,7 @@ import { Plugin } from "@tiptap/pm/state";
 import { NodeViewWrapper, useEditorState } from "@tiptap/react";
 import { SafeReactNodeViewRenderer as ReactNodeViewRenderer } from "./safe-react-node-view.js";
 import Image from "@tiptap/extension-image";
+import { imageNumberAtPosition } from "../editor-derived-state.js";
 import { Link2, Music2, Trash2, Video } from "lucide-react";
 import tocTitleSignatureAsset from "../assets/decor/toc-title-signature.png?inline";
 import {
@@ -56,6 +57,15 @@ export function parsedImageElement(element) {
   return element?.querySelector?.("img") || null;
 }
 
+function imageNodePosition(getPos) {
+  // A queued view update can run after ProseMirror detaches the node.
+  try {
+    return typeof getPos === "function" ? getPos() ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
 export function PaperImageNodeView({ node, updateAttributes, selected, editor, getPos, deleteNode }) {
   const width = normalizeEmbedWidth(node.attrs.width);
   const source = normalizeImageSource(node.attrs.src);
@@ -75,14 +85,9 @@ export function PaperImageNodeView({ node, updateAttributes, selected, editor, g
   const imageNumber = useEditorState({
     editor,
     selector: ({ editor: activeEditor }) => {
-      let position = -1;
-      try {
-        position = typeof getPos === "function" ? getPos() : -1;
-      } catch {
-        return 1;
-      }
-      return getPaperDerivedState(activeEditor).imageItems
-        ?.find((item) => item.position === position)?.number || 1;
+      const position = imageNodePosition(getPos);
+      if (position === null) return 1;
+      return imageNumberAtPosition(getPaperDerivedState(activeEditor).imageItems, position);
     },
   }) || 1;
 
@@ -198,8 +203,7 @@ export function PaperImageNodeView({ node, updateAttributes, selected, editor, g
             aria-label="复制图片引用"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
-              let position = null;
-              try { position = typeof getPos === "function" ? getPos() : null; } catch {}
+              const position = imageNodePosition(getPos);
               window.dispatchEvent(new CustomEvent("paper-image-reference-copy", { detail: {
                 editorDom: editor?.view?.dom,
                 imageId,

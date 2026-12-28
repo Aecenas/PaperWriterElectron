@@ -2,7 +2,7 @@ import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { deferEditorViewUpdate } from "../editor-view-scheduler.js";
-import { computePaperDerivedState, EMPTY_PAPER_DERIVED_STATE } from "../editor-derived-state.js";
+import { computePaperDerivedState, EMPTY_PAPER_DERIVED_STATE, updatePaperDerivedState } from "../editor-derived-state.js";
 import { mapDocumentCommentsThroughTransaction, normalizeDocumentComments } from "../editor-comments.js";
 import { DEFAULT_TEMPLATE_PRESENTATION } from "../templates/model.js";
 import { COMMENT_COLOR_PALETTE, assignDocumentCommentPresentations } from "./comment-model.js";
@@ -460,7 +460,7 @@ export const PaperDerivedState = Extension.create({
         state: {
           init: (_, state) => computePaperDerivedState(state.doc),
           apply(transaction, previousState) {
-            return transaction.docChanged ? computePaperDerivedState(transaction.doc) : previousState;
+            return updatePaperDerivedState(transaction, previousState);
           },
         },
       }),

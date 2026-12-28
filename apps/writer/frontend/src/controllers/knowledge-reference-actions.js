@@ -207,11 +207,9 @@ export function useCitationActions({
   setPendingCitationPage,
   setPublicCitationSources,
   setStructureMode,
-  setWorkspaceCitationSources,
   showConfirmDialog,
   showStatus,
   structureWorkEditor,
-  workspaceCitationSources,
 }) {
   const handleAddCitationSource = useCallback((scope = "private") => {
     const targetScope = scope === "public" ? "public" : "private";

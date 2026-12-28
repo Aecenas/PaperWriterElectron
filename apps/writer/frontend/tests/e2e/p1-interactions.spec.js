@@ -26,7 +26,16 @@ test.describe("P1 interaction regressions", () => {
     await reader.getByRole("button", { name: "展开资料搜索", exact: true }).click();
     await reader.getByRole("textbox", { name: "搜索资料内容", exact: true }).fill("DOCX");
     await expect(reader.locator("mark")).toHaveCount(3);
-    await expect(page.getByRole("button", { name: "查看版本 1.2.3 的更新历史", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "查看版本 1.2.5 的更新历史", exact: true }).click();
+    const history = page.getByRole("dialog", { name: "更新历史" });
+    await expect(history.locator(".release-notes-current")).toContainText("V1.2.5");
+    const phases = history.locator(".release-notes-phase-group");
+    await expect(phases).toHaveCount(6);
+    await expect(phases.first().getByRole("heading", { name: "写作稳定性与长文体验" })).toBeVisible();
+    await expect(phases.first()).toContainText("V1.2.5 · 1 个大版本 · 0 个小版本");
+    await expect(phases.first().locator(".release-notes-current-badge")).toHaveText("当前");
+    await expect(phases.nth(1)).toContainText("V1.1.0 — V1.2.3 · 2 个大版本 · 9 个小版本");
+    await expect(history.locator("footer")).toContainText("共 32 个版本 · 6 个阶段 · 12 个大版本 / 20 个小版本");
 
     expect(pageErrors).toEqual([]);
   });

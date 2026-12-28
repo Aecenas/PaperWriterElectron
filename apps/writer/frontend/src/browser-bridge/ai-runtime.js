@@ -26,6 +26,7 @@ const browserAiListeners = {
   collaborationEvent: new Set(),
 };
 const browserSelectionAiRequests = new Map();
+const browserChatRequests = new Map();
 const browserHelpAiRequests = new Map();
 const browserCollaborationRequests = new Map();
 const browserCollaborationCommits = new Map();
@@ -52,7 +53,7 @@ function validateBrowserAiRequestParamsPatch(value) {
   if (value === undefined) return {};
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("请求参数必须是 Key-Value 对象");
   const normalized = normalizeBrowserAiRequestParams(value);
-  let sourceJson = "";
+  let sourceJson;
   try {
     sourceJson = JSON.stringify(value);
   } catch {
@@ -66,6 +67,30 @@ function validateBrowserAiRequestParamsPatch(value) {
 
 function emitBrowserAi(type, payload) {
   browserAiListeners[type]?.forEach((callback) => callback(payload));
+}
+
+function clearPreviewTimers(requests, requestId) {
+  const timers = requests.get(requestId);
+  if (!timers) return false;
+  requests.delete(requestId);
+  timers.forEach((timer) => window.clearTimeout(timer));
+  return true;
+}
+
+function schedulePreviewReply(requests, requestId, chunks, usage) {
+  clearPreviewTimers(requests, requestId);
+  const timers = [];
+  requests.set(requestId, timers);
+  chunks.forEach((delta, index) => {
+    timers.push(window.setTimeout(() => {
+      if (requests.get(requestId) === timers) emitBrowserAi("chunk", { requestId, delta });
+    }, 120 * (index + 1)));
+  });
+  timers.push(window.setTimeout(() => {
+    if (requests.get(requestId) !== timers) return;
+    requests.delete(requestId);
+    emitBrowserAi("done", { requestId, usage });
+  }, 120 * (chunks.length + 1)));
 }
 
 function browserCollaborationId(prefix = "ai-collaboration") {
@@ -114,7 +139,7 @@ function browserCollaborationProposal(payload = {}) {
       id: "browser-set-title",
       type: "set_title",
       label: "修改信笺标题",
-      title: String(question.match(/[《“\"]([^》”\"]+)[》”\"]/)?.[1] || `${current.title || "未命名信笺"}（AI 协作）`).slice(0, 200),
+      title: String(question.match(/[《“"]([^》”"]+)[》”"]/)?.[1] || `${current.title || "未命名信笺"}（AI 协作）`).slice(0, 200),
     });
   }
   if (anchor && /mermaid|流程图|关系图|时序图/i.test(question)) {
@@ -484,13 +509,9 @@ function createBrowserAiApi() {
     generateAi: async (payload = {}) => {
       const requestId = payload.requestId || `browser-${Date.now()}`;
       const chunks = ["这是一段浏览器预览 AI 回复。", "\n\n", "桌面端会使用当前已测试的默认供应商和模型流式生成真实内容。"];
-      chunks.forEach((delta, index) => {
-        window.setTimeout(() => emitBrowserAi("chunk", { requestId, delta }), 120 * (index + 1));
+      schedulePreviewReply(browserChatRequests, requestId, chunks, {
+        prompt_tokens: 1200, completion_tokens: 320, total_tokens: 1520,
       });
-      window.setTimeout(() => emitBrowserAi("done", {
-        requestId,
-        usage: { prompt_tokens: 1200, completion_tokens: 320, total_tokens: 1520 },
-      }), 120 * (chunks.length + 1));
       return { ok: true, requestId };
     },
     translateResearchContent: async (payload = {}) => {
@@ -673,31 +694,14 @@ function createBrowserAiApi() {
           message: "同时运行的选区问答过多，请稍后重试",
         };
       }
-      const timers = [];
       const chunks = [
         "这是选区问答的浏览器预览回复。",
         "\n\n",
         "桌面端会只使用冻结的选中文字、当前问题和这个临时小窗的历史。",
       ];
-      chunks.forEach((delta, index) => {
-        timers.push(window.setTimeout(() => {
-          if (!browserSelectionAiRequests.has(requestId)) return;
-          emitBrowserAi("chunk", { requestId, delta });
-        }, 120 * (index + 1)));
+      schedulePreviewReply(browserSelectionAiRequests, requestId, chunks, {
+        prompt_tokens: 120, completion_tokens: 32, total_tokens: 152,
       });
-      timers.push(window.setTimeout(() => {
-        if (!browserSelectionAiRequests.has(requestId)) return;
-        browserSelectionAiRequests.delete(requestId);
-        emitBrowserAi("done", {
-          requestId,
-          usage: {
-            prompt_tokens: 120,
-            completion_tokens: 32,
-            total_tokens: 152,
-          },
-        });
-      }, 120 * (chunks.length + 1)));
-      browserSelectionAiRequests.set(requestId, timers);
       return {
         ok: true,
         requestId,
@@ -812,23 +816,23 @@ function createBrowserAiApi() {
       },
     }),
     cancelAi: async (requestId) => {
-      const selectionTimers = browserSelectionAiRequests.get(requestId);
-      if (selectionTimers) {
-        selectionTimers.forEach((timer) => window.clearTimeout(timer));
-        browserSelectionAiRequests.delete(requestId);
-      }
+      const selection = clearPreviewTimers(browserSelectionAiRequests, requestId);
+      const chat = clearPreviewTimers(browserChatRequests, requestId);
       emitBrowserAi("error", { requestId, message: "已停止生成", aborted: true });
-      return { ok: true, canceled: Boolean(selectionTimers) };
+      return { ok: true, canceled: selection || chat };
     },
     exportAiChat: async (payload = {}) => {
       const blob = new Blob([payload.markdown || ""], { type: "text/markdown;charset=utf-8" });
       const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${payload.title || "AI协作"}.md`;
-      link.click();
-      URL.revokeObjectURL(url);
-      return { canceled: false, path: link.download };
+      try {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${payload.title || "AI协作"}.md`;
+        link.click();
+        return { canceled: false, path: link.download };
+      } finally {
+        URL.revokeObjectURL(url);
+      }
     },
     onAiChunk: (callback) => {
       browserAiListeners.chunk.add(callback);

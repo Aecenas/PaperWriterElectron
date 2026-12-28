@@ -1,0 +1,164 @@
+{
+  "commit": "5a30cecb7e519c6ff4fd9fb8d64e9b791e32e70d",
+  "filesUnderAppsWriter": 794,
+  "sourceSHA256": "389a700400bc4243b87470297c3d9ffe15e8bb31f3579d1656d3cfd2a097a6a7",
+  "modified": [
+    {
+      "file": ".gitignore",
+      "sha256": "e282c5718a22eee5967ac6c46fd4b6366c353ab381e7dfe8c0b68f3fa3432c0c"
+    },
+    {
+      "file": "apps/writer/electron/ai-collaboration-runtime.cjs",
+      "sha256": "3a6b484b6875c0a046b3055339d22112df55cb1bdd6a7e9a8a3a6caf41123c75"
+    },
+    {
+      "file": "apps/writer/electron/ai-collaboration-runtime.test.cjs",
+      "sha256": "e04af8dc8f5ebd2c9f9958fc6214b208f60b48e93e9d58cffd5b7b2fdef7ef36"
+    },
+    {
+      "file": "apps/writer/electron/document-interchange.cjs",
+      "sha256": "c260a239dd4869fc8914bdbcc00ffa8e25745217b9e20beff3a70c63aac56244"
+    },
+    {
+      "file": "apps/writer/electron/document-interchange.test.cjs",
+      "sha256": "3bab8e4c49bfe12df730414497bc1b28c53b05d7383e699fd3032b3947ab45b6"
+    },
+    {
+      "file": "apps/writer/electron/document-open-ipc.cjs",
+      "sha256": "e5f16385f0a3ae1cc1b0a0cf61413977fcd2f40424afec1bfb147ad234a4f52a"
+    },
+    {
+      "file": "apps/writer/electron/document-open-ipc.test.cjs",
+      "sha256": "9c7708b8baf4fa9aa5a4244fe91c0ee8c9f34ae1e827f59e2ab90e5d3a1d4483"
+    },
+    {
+      "file": "apps/writer/electron/document-output-ipc.cjs",
+      "sha256": "438c69fc603a00f7832c6af668df6116837ecfd47ed64965195736e67156d764"
+    },
+    {
+      "file": "apps/writer/electron/document-output-ipc.test.cjs",
+      "sha256": "9d67ce875bf137cd9c2958a8be7370c18df09257d39b7451481f4764c39fdad9"
+    },
+    {
+      "file": "apps/writer/electron/feature-ipc-contract.test.cjs",
+      "sha256": "eff8f97ea2293d5dca4316dbcbebe85285f8d4477005f2b01f061e020b64de48"
+    },
+    {
+      "file": "apps/writer/frontend/src/App.jsx",
+      "sha256": "45d1e9fc3b419dc80640a1b7fc87bcac9642d3aba889265553a60328343af05d"
+    },
+    {
+      "file": "apps/writer/frontend/src/document-persistence-controller.test.js",
+      "sha256": "ad0b256a671475c349d4e1daddba7befb8fa6ca04e2c932840ddfc09b8a96548"
+    },
+    {
+      "file": "apps/writer/frontend/src/document-session-controller.test.js",
+      "sha256": "659f5d5791e055689aa6876b9c5c8b9a582194d07a0c1b34b79cd2fe283cf0c0"
+    },
+    {
+      "file": "apps/writer/frontend/src/document-workspace/document-persistence-controller.js",
+      "sha256": "692df47df8c5714d2d05bc52d3472c9bec866a6987bc7738dec721f46077bc09"
+    },
+    {
+      "file": "apps/writer/frontend/src/document-workspace/document-session-controller.js",
+      "sha256": "40d840de9dfb479f269bb77978496b6874451e47b9b67182e9ecfd342188acf0"
+    },
+    {
+      "file": "apps/writer/frontend/src/export/ExportDialog.jsx",
+      "sha256": "4733e9c3b062db3f8c664e0e89a6ae5a8f209d59e3c2912c0b95292cf64d46d9"
+    },
+    {
+      "file": "apps/writer/frontend/src/history-operation.test.js",
+      "sha256": "30c53ae34c8a8467e9c3114a94bf671e1f65eb773f788b6cc11388f4347a127d"
+    },
+    {
+      "file": "apps/writer/frontend/src/history/operation.js",
+      "sha256": "fd0d7325607e323e4386f5a22407e142bd28d97899c5011bbf4cc6a082f350a7"
+    }
+  ],
+  "samples": {
+    "article.letterpaper": "bf7d7bc54baa2cf8530be624a3fe699f555e0696dcc471e8c5f1f2da3707c1c8",
+    "short.letterpaper": "611a10314f3a2b982643bd3821a89784fea8cdf00b1b21c3840c5ebb6b650772",
+    "medium.letterpaper": "89ffccac00a2e20442d3a7d040bf26cbc19d285bc2e7fac8b968ae5c68aad952",
+    "long.letterpaper": "0444dcbbd9ae7b1abf692a39d7c101dc39586cfdd0b89f81f201593bfbc4eab1",
+    "dense.letterpaper": "aac24ad0c7a8b249aad2ff5b82d1fb2a554bfc43ca563a48f8f2b6a14e029256",
+    "book.letterpaper": "d94c1c25a7814c1f96857c9e3d9e082014769a4eecd4242d5e25e6131f6e7f2b",
+    "mixed.letterpaper": "a0788c5213da2af7313df51cb3093523af7927ff45e29167dbf82847512961c5",
+    "images50.letterpaper": "04c0833caab24f16eddda7182698651e37bfecaa5c6c46c81b5bdf454eec6920",
+    "images100.letterpaper": "c3e6e20c27bbbcf072419652115481ca05ee56606e7a03c030feb3a9d0d02f61",
+    "legacy.paperdoc": "fd67e37a2ef80c695a2016fde9b403028e443086d6216c1bd54764e740bc11ad",
+    "missingId.letterpaper": "d303a9e3082b19b5c59e5db4e013dc73bcf8343456c29308afcabf7ecf54520f",
+    "future.letterpaper": "f74c283418ae9a9727e2194b540340bac2b607859c65eeaf61cd0f2d8dba7402"
+  },
+  "screens": {
+    "01-writing.png": "35cb909e35941a3a9bfc1d0445d28c4b7e22e94863b778f54f6a4349d9c8a8f1",
+    "02-export.png": "c2fc732de34a86daad5e4ea4ef4ea4722ab3aaf9951fcb33ceb33ce7a4da2a35",
+    "03-ai-settings.png": "5c4f36a2693af5d24ea284137fe51c14491e62b600d4aa7993e10aa43806ade6",
+    "04-narrow.png": "b56a4ddb3e36dbcc8774bd080138b371017fe3280650ad39611be984732382f6",
+    "05-split.png": "6a408b962b1df49467b0dbbd043931ce90b5e036c822c81c99e6af60ddc9485e",
+    "06-close.png": "22de3f41ab1486df77b44e0d6faaaabf2790ca8970ac78aac5abd541d091a5f6"
+  },
+  "runtime": {
+    "started": "2026-12-26T15:21:51.201Z",
+    "node": "v24.15.0",
+    "os": [
+      "win32",
+      "10.0.26300",
+      "x64"
+    ],
+    "electron": "41.10.7",
+    "playwright": "1.62.0"
+  },
+  "runs": [
+    {
+      "run": "article",
+      "launchMs": 1402.9,
+      "workingSetMiB": 588.9
+    },
+    {
+      "run": "article",
+      "launchMs": 1366.3,
+      "workingSetMiB": 588.2
+    },
+    {
+      "run": "article",
+      "launchMs": 1404.6,
+      "workingSetMiB": 592.9
+    },
+    {
+      "run": "short",
+      "launchMs": 1388,
+      "workingSetMiB": 588.8,
+      "inputMs": [5.2, 4.9, 5.3, 5.6, 5.5, 4.9, 5.5, 4.7, 6, 4.3, 4.6, 5.8, 4.5, 5.4, 4.3, 4.1, 5.4, 4.6, 5.3, 4.9, 4.5, 5.1, 5, 4.9],
+      "saveMs": [49.6, 56.9, 54.3, 54.7, 41.6]
+    },
+    {
+      "run": "medium",
+      "launchMs": 1457.5,
+      "workingSetMiB": 609.4,
+      "inputMs": [11.9, 13, 10.5, 12.7, 11.8, 11.3, 12.2, 10.5, 10.7, 11.1, 11.9, 12.4, 10.5, 11.3, 12.1, 12, 10.7, 10.1, 9.3, 10.9, 9.6, 10.4, 10.6, 11.5],
+      "saveMs": [62.3, 60.5, 42.3, 55.5, 52.7]
+    },
+    {
+      "run": "long",
+      "launchMs": 1421.4,
+      "workingSetMiB": 635.1,
+      "inputMs": [18.2, 19.8, 18.3, 17.1, 15.6, 17.1, 18.4, 16.9, 18.5, 18.6, 18.5, 17.7, 18.7, 18.1, 18.2, 16.3, 16.5, 17, 15.7, 15, 17.4, 17.7, 17.4, 16.8],
+      "saveMs": [72.7, 64.7, 78.1, 61, 62]
+    },
+    {
+      "run": "dense",
+      "launchMs": 1591.9,
+      "workingSetMiB": 704.5,
+      "inputMs": [32.9, 36.7, 35.9, 32.2, 34.9, 36.4, 34.8, 30.9, 35.5, 32.8, 30.3, 30.9, 33.6, 35, 31.6, 35.8, 38.3, 31.8, 29.4, 33.6, 32.7, 34.3, 29.4, 29.9],
+      "saveMs": [207.7, 79.9, 74.6, 83, 77.4]
+    },
+    {
+      "run": "book",
+      "launchMs": 1635.1,
+      "workingSetMiB": 701.5,
+      "inputMs": [44.9, 48.4, 48.5, 42.3, 46.9, 46.9, 42.7, 43.3, 46.4, 41.8, 41.4, 39.9, 41.9, 50.1, 46.2, 41.1, 41.1, 48.1, 44.7, 41.7, 42.4, 46.1, 45.3, 45.8],
+      "saveMs": [166.9, 115.6, 106.9, 113.4, 108.4]
+    }
+  ]
+}

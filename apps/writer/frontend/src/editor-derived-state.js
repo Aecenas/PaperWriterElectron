@@ -9,6 +9,77 @@ export const EMPTY_PAPER_DERIVED_STATE = Object.freeze({
   imageCount: 0,
 });
 
+// Only a closed, inline replacement in one ordinary top-level paragraph
+// can reuse the rest of the previous document's structural information.
+export function changedTextParagraph(transaction) {
+  if (transaction.steps?.length !== 1) return null;
+  const step = transaction.steps[0];
+  if (step.jsonID !== "replace" || step.slice.openStart || step.slice.openEnd) return null;
+  const start = transaction.before.resolve(step.from);
+  if (start.depth !== 1 || start.parent.type.name !== "paragraph" || step.to > start.end()) return null;
+  const after = transaction.doc.resolve(step.from).parent;
+  if (!start.parent.sameMarkup(after)) return null;
+  for (const node of [start.parent, after]) {
+    for (let index = 0; index < node.childCount; index += 1) {
+      if (!node.child(index).isText) return null;
+    }
+  }
+  return { before: start.parent, after, pos: start.before() };
+}
+
+export function updatePaperDerivedState(transaction, previous) {
+  if (!transaction.docChanged) return previous;
+  const change = changedTextParagraph(transaction);
+  if (!change || !previous) return computePaperDerivedState(transaction.doc);
+  const { before, after, pos } = change;
+  const delta = after.nodeSize - before.nodeSize;
+  const words = previous.stats.words + computePaperDerivedState(after).stats.words
+    - computePaperDerivedState(before).stats.words;
+  const paragraphs = previous.stats.paragraphs + Number(Boolean(after.textContent.trim()))
+    - Number(Boolean(before.textContent.trim()));
+  const next = { ...previous, stats: { ...previous.stats, words, paragraphs } };
+  if (!delta) return next;
+  // Structural items are sorted. Preserve array identity for unaffected lists.
+  if (previous.outlineItems.at(-1)?.pos > pos) {
+    next.outlineItems = previous.outlineItems.map((item) => {
+      if (item.pos < pos) return item;
+      const shifted = item.pos + delta;
+      const id = item.type === "toc" ? `toc-${shifted}` : `${shifted}-${item.level}-${item.text}`;
+      return { ...item, pos: shifted, id };
+    });
+  }
+  if (previous.headingItems.at(-1)?.pos > pos) {
+    next.headingItems = previous.headingItems.map((item) => {
+      if (item.pos < pos) return item;
+      const shifted = item.pos + delta;
+      return { ...item, pos: shifted, id: `heading-${shifted}-${item.level}` };
+    });
+  }
+  if (previous.tableOfContentsPositions.at(-1)?.pos > pos) {
+    next.tableOfContentsPositions = previous.tableOfContentsPositions.map((item) => (
+      item.pos < pos ? item : { ...item, pos: item.pos + delta }
+    ));
+  }
+  if (previous.imageItems.at(-1)?.position > pos) {
+    next.imageItems = previous.imageItems.map((item) => (
+      item.position < pos ? item : { ...item, position: item.position + delta }
+    ));
+  }
+  return next;
+}
+
+export function imageNumberAtPosition(items, position) {
+  let low = 0;
+  let high = (items?.length || 0) - 1;
+  while (low <= high) {
+    const index = (low + high) >>> 1;
+    if (items[index].position === position) return items[index].number;
+    if (items[index].position < position) low = index + 1;
+    else high = index - 1;
+  }
+  return 1;
+}
+
 export function computePaperDerivedState(doc) {
   if (!doc?.descendants) return EMPTY_PAPER_DERIVED_STATE;
   const outlineItems = [];

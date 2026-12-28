@@ -1,3 +1,7 @@
+import { normalizeWorkspaceRelativePath } from "./workspace-relative-path.js";
+
+export { normalizeWorkspaceRelativePath };
+
 export const WORKSPACE_GROUPS_SNAPSHOT_VERSION = 3;
 
 export const WORKSPACE_GROUP_ID = Object.freeze({
@@ -16,7 +20,6 @@ export const MAX_WORKSPACE_SPLIT_RATIO = 0.75;
 
 const MAX_IDENTIFIER_LENGTH = 1024;
 const MAX_RESOURCE_KEY_LENGTH = 4096;
-const MAX_RELATIVE_PATH_LENGTH = 4096;
 const MAX_RESEARCH_TITLE_LENGTH = 256;
 const MIN_PDF_ZOOM = 0.35;
 const MAX_PDF_ZOOM = 2.5;
@@ -41,20 +44,6 @@ function normalizeIdentifier(value, maximumLength = MAX_IDENTIFIER_LENGTH) {
 
 function normalizeResourceKey(value) {
   return normalizeIdentifier(value, MAX_RESOURCE_KEY_LENGTH);
-}
-
-export function normalizeWorkspaceRelativePath(value) {
-  if (typeof value !== "string") return "";
-  const source = value
-    .replace(/[\u0000-\u001f\u007f]/g, "")
-    .trim()
-    .replace(/\\/g, "/")
-    .replace(/\/{2,}/g, "/")
-    .slice(0, MAX_RELATIVE_PATH_LENGTH);
-  if (!source || source.startsWith("/") || /^[a-z]:\//i.test(source)) return "";
-  const segments = source.split("/").filter((segment) => segment && segment !== ".");
-  if (!segments.length || segments.some((segment) => segment === "..")) return "";
-  return segments.join("/");
 }
 
 export function normalizeWorkspaceSplitRatio(value, fallback = DEFAULT_WORKSPACE_SPLIT_RATIO) {
@@ -910,7 +899,7 @@ function fallbackWorkspaceState(options) {
 
 function resolvePersistentDocument(view, options, lookup) {
   const resourceKey = view.resourceKey;
-  let resolved = null;
+  let resolved;
   try {
     resolved = options?.resolveDocumentTabId?.(resourceKey, view) || null;
   } catch {

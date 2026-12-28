@@ -29,6 +29,31 @@ function createHarness({
   const nextRevision = diskRevision("b");
   let committedRevision = initialRevision;
 
+  async function flushDirtyTabs() {
+    events.push(["flush"]);
+    if (mutateOnFlush) {
+      const mutation = mutateOnFlush({ tab, nextRevision });
+      tab = mutation.tab;
+      runtimeDirty = mutation.runtimeDirty;
+      committedRevision = mutation.committedRevision;
+    } else if (flushResult.writtenTabIds.includes("tab-a")) {
+      tab = {
+        ...tab,
+        dirty: false,
+        diskRevision: nextRevision,
+        document: { ...tab.document, title: "Persisted live draft" },
+      };
+      runtimeDirty = false;
+      committedRevision = nextRevision;
+    }
+    return {
+      ...flushResult,
+      writtenRevisions: flushResult.writtenRevisions || (
+        flushResult.writtenTabIds.includes("tab-a") ? { "tab-a": nextRevision } : {}
+      ),
+    };
+  }
+
   return {
     events,
     nextRevision,
@@ -40,40 +65,12 @@ function createHarness({
           async acquire(tabIds) {
             events.push(["acquire", tabIds]);
             return {
+              flushDirtyTabs,
               release() {
                 events.push(["release"]);
               },
             };
           },
-        },
-        async flushDirtyWorkspaceTabs(options) {
-          events.push(["flush", options]);
-          if (mutateOnFlush) {
-            const mutation = mutateOnFlush({ tab, nextRevision });
-            tab = mutation.tab;
-            runtimeDirty = mutation.runtimeDirty;
-            committedRevision = mutation.committedRevision;
-          } else if (flushResult.writtenTabIds.includes("tab-a")) {
-            tab = {
-              ...tab,
-              dirty: false,
-              diskRevision: nextRevision,
-              document: {
-                ...tab.document,
-                title: "Persisted live draft",
-              },
-            };
-            runtimeDirty = false;
-            committedRevision = nextRevision;
-          }
-          return {
-            ...flushResult,
-            writtenRevisions: flushResult.writtenRevisions || (
-              flushResult.writtenTabIds.includes("tab-a")
-                ? { "tab-a": nextRevision }
-                : {}
-            ),
-          };
         },
       },
       documentStorePort: {
@@ -103,7 +100,7 @@ test("dirty history operation saves only its target and returns the committed bo
 
   assert.deepEqual(harness.events, [
     ["acquire", ["tab-a"]],
-    ["flush", { idleOnly: false, tabIds: ["tab-a"] }],
+    ["flush"],
     ["release"],
   ]);
   assert.equal(prepared.wasDirty, true);
@@ -123,7 +120,7 @@ test("history operation aborts after a stale or failed dirty save and still rele
   );
   assert.deepEqual(harness.events, [
     ["acquire", ["tab-a"]],
-    ["flush", { idleOnly: false, tabIds: ["tab-a"] }],
+    ["flush"],
     ["release"],
   ]);
 });

@@ -7,10 +7,13 @@ const {
   routeMessages,
   validateProposal,
 } = require("./ai-collaboration-core.cjs");
+const { readDiskRevision } = require("./document-revision.cjs");
 
 const REQUEST_ID_PATTERN = /^ai-collaboration-[a-z0-9-]{4,100}$/i;
 const MAX_TOOL_ROUNDS = 4;
 const MAX_READ_DOCUMENTS = 20;
+const COMMIT_JOURNAL_NAME = /^(?:ai-collaboration-commit|collaboration-commit-[a-f0-9-]{36})\.json$/i;
+const STAGED_DOCUMENT_NAME = /^\.[a-f0-9-]{36}\.ai-collaboration\.letterpaper$/i;
 
 function createAiCollaborationRuntime({
   completeTask,
@@ -39,7 +42,7 @@ function createAiCollaborationRuntime({
   const activeRequests = new Map();
   const preparedCommits = new Map();
   const proposalSourceDocuments = new Map();
-  const journalPath = () => path.join(getUserDataPath(), "ai-collaboration-commit.json");
+  const journalPath = (commitId) => path.join(getUserDataPath(), `${commitId}.json`);
 
   function requestId(value) {
     const id = String(value || "");
@@ -417,28 +420,68 @@ function createAiCollaborationRuntime({
     }
   }
 
-  async function writeJournal(value) {
-    await atomicWriteFile(journalPath(), `${JSON.stringify(value, null, 2)}\n`);
+  async function writeJournal(record, status) {
+    const journal = {
+      version: 2,
+      status,
+      outputs: record.outputs.map(({ tempPath, targetPath, diskRevision }) => (
+        { tempPath, targetPath, diskRevision }
+      )),
+    };
+    await atomicWriteFile(journalPath(record.commitId), JSON.stringify(journal));
   }
 
-  async function clearJournal() {
-    await fs.unlink(journalPath()).catch((error) => {
+  async function unlinkIfPresent(filePath) {
+    await fs.unlink(filePath).catch((error) => {
       if (error?.code !== "ENOENT") throw error;
     });
   }
 
+  async function fileIdentity(filePath) {
+    const stat = await fs.lstat(filePath, { bigint: true }).catch((error) => {
+      if (error?.code === "ENOENT") return null;
+      throw error;
+    });
+    return stat?.isFile() ? stat : null;
+  }
+
+  function sameFile(left, right) {
+    return Boolean(left?.ino && right?.ino && left.dev === right.dev && left.ino === right.ino);
+  }
+
+  async function removeOwnPublishedDocument(output) {
+    const { tempPath, targetPath, diskRevision } = output;
+    if (
+      typeof targetPath !== "string"
+      || !path.isAbsolute(targetPath)
+      || path.dirname(targetPath) !== path.dirname(tempPath)
+      || targetPath === tempPath
+      || !isSupportedDocument(targetPath)
+      || !diskRevision?.sha256
+    ) return;
+    const staged = await fileIdentity(tempPath);
+    if (!sameFile(staged, await fileIdentity(targetPath))) return;
+    const publishedRevision = await readDiskRevision(targetPath);
+    if (
+      publishedRevision?.sha256 === diskRevision.sha256
+      && sameFile(staged, await fileIdentity(targetPath))
+    ) await unlinkIfPresent(targetPath);
+  }
+
   async function cleanupPrepared(record, { removeTargets = false } = {}) {
-    await Promise.all((record.outputs || []).flatMap((output) => {
-      const paths = [output.tempPath, ...(removeTargets ? [output.targetPath] : [])];
-      return paths.map((filePath) => fs.unlink(filePath).catch((error) => {
-        if (error?.code !== "ENOENT") throw error;
-      }));
-    }));
+    for (const output of record.outputs || []) {
+      const tempPath = output?.tempPath;
+      if (typeof tempPath !== "string" || !path.isAbsolute(tempPath)
+        || !STAGED_DOCUMENT_NAME.test(path.basename(tempPath))) continue;
+      // The staging link is the proof of ownership, including after a crash.
+      if (removeTargets) await removeOwnPublishedDocument(output);
+      await unlinkIfPresent(tempPath);
+    }
   }
 
   function referencedIds(html, attribute) {
     const escaped = attribute.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const pattern = new RegExp(`${escaped}\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)')`, "gi");
+    const pattern = new RegExp(`${escaped}\\s*=\\s*(?:"([^"]+)"|'([^']+)')`, "gi");
     return new Set([...String(html || "").matchAll(pattern)].map((match) => match[1] || match[2]).filter(Boolean));
   }
 
@@ -467,13 +510,24 @@ function createAiCollaborationRuntime({
   }
 
   async function initialize() {
-    try {
-      const raw = await fs.readFile(journalPath(), "utf8");
-      const journal = JSON.parse(raw);
-      if (journal?.status !== "complete") await cleanupPrepared(journal, { removeTargets: true });
-      await clearJournal();
-    } catch (error) {
-      if (error?.code !== "ENOENT") await writeDebugLog?.("ai-collaboration:journal-recovery:error", { message: error?.message });
+    const userDataPath = getUserDataPath();
+    const names = await fs.readdir(userDataPath).catch((error) => {
+      if (error?.code !== "ENOENT") {
+        void writeDebugLog?.("ai-collaboration:journal-recovery:error", { message: error?.message });
+      }
+      return [];
+    });
+    for (const name of names.filter((name) => COMMIT_JOURNAL_NAME.test(name))) {
+      const filePath = path.join(userDataPath, name);
+      try {
+        const journal = JSON.parse(await fs.readFile(filePath, "utf8"));
+        await cleanupPrepared(journal, {
+          removeTargets: journal.version === 2 && journal.status === "committing",
+        });
+        await unlinkIfPresent(filePath);
+      } catch (error) {
+        await writeDebugLog?.("ai-collaboration:journal-recovery:error", { message: error?.message });
+      }
     }
   }
 
@@ -540,7 +594,7 @@ function createAiCollaborationRuntime({
         if (rawFolderRelative.startsWith("/") || /^[a-z]:\//i.test(rawFolderRelative) || rawFolderRelative.endsWith("/")) throw new Error("派生信笺目录无效");
         const folderRelative = rawFolderRelative;
         if (folderRelative.split("/").some((segment) => segment === "." || segment === ".." || segment.startsWith("."))) throw new Error("派生信笺目录无效");
-        const folderPath = path.resolve(rootPath, ...(folderRelative ? folderRelative.split("/") : []));
+        const folderPath = await fs.realpath(path.resolve(rootPath, folderRelative));
         if (!isPathInside(rootPath, folderPath)) throw new Error("派生信笺目录不在当前工作区");
         const folderStat = await fs.stat(folderPath);
         if (!folderStat.isDirectory()) throw new Error("派生信笺目录不存在");
@@ -589,8 +643,8 @@ function createAiCollaborationRuntime({
         prepared.push({ tempPath, targetPath, document: saved.document, diskRevision: saved.diskRevision });
       }
       const record = { commitId, proposalId: String(payload.proposalId || ""), status: "prepared", workspaceRoot: rootPath, outputs: prepared, createdAt: new Date().toISOString() };
+      if (prepared.length) await writeJournal(record, "prepared");
       preparedCommits.set(commitId, record);
-      await writeJournal(record);
       return {
         ok: true,
         commitId,
@@ -605,40 +659,59 @@ function createAiCollaborationRuntime({
   async function commitPrepared(commitIdValue) {
     const commitId = String(commitIdValue || "");
     const record = preparedCommits.get(commitId);
-    if (!record) throw new Error("AI 协作提交凭据已失效");
-    const committed = [];
+    if (record?.status !== "prepared") throw new Error("AI 协作提交凭据已失效");
+    record.status = "committing";
     try {
-      record.status = "committing";
-      await writeJournal(record);
+      if (record.outputs.length) await writeJournal(record, "committing");
       for (const output of record.outputs) {
-        await fs.rename(output.tempPath, output.targetPath);
-        committed.push(output.targetPath);
+        if (!isPathInside(record.workspaceRoot, await fs.realpath(path.dirname(output.targetPath)))) {
+          throw new Error("派生信笺目录不在当前工作区");
+        }
+        try {
+          await fs.link(output.tempPath, output.targetPath);
+        } catch (error) {
+          if (error?.code === "EEXIST") {
+            throw new Error(`文件已存在：${path.basename(output.targetPath)}`, { cause: error });
+          }
+          if (["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(error?.code)) {
+            throw new Error("目标文件系统无法安全创建派生信笺，请选择支持硬链接的工作区", { cause: error });
+          }
+          throw error;
+        }
         await authorizeDocumentPath(output.targetPath);
       }
-      record.status = "complete";
-      await writeJournal(record);
-      preparedCommits.delete(commitId);
-      proposalSourceDocuments.delete(record.proposalId);
-      await clearJournal();
-      return {
-        ok: true,
-        outputs: record.outputs.map((output) => ({ path: output.targetPath, document: output.document, diskRevision: output.diskRevision })),
-      };
+      if (record.outputs.length) await writeJournal(record, "complete");
     } catch (error) {
-      await cleanupPrepared(record, { removeTargets: true });
       preparedCommits.delete(commitId);
-      await clearJournal().catch(() => {});
+      await cleanupPrepared(record, { removeTargets: true })
+        .then(() => unlinkIfPresent(journalPath(commitId)))
+        .catch((cleanupError) => writeDebugLog?.("ai-collaboration:journal-recovery:error", { message: cleanupError?.message }));
       throw error;
     }
+    preparedCommits.delete(commitId);
+    proposalSourceDocuments.delete(record.proposalId);
+    await cleanupPrepared(record)
+      .then(() => unlinkIfPresent(journalPath(commitId)))
+      .catch((error) => writeDebugLog?.("ai-collaboration:journal-recovery:error", { message: error?.message }));
+    return {
+      ok: true,
+      outputs: record.outputs.map((output) => ({ path: output.targetPath, document: output.document, diskRevision: output.diskRevision })),
+    };
   }
 
   async function abortPrepared(commitIdValue) {
     const commitId = String(commitIdValue || "");
     const record = preparedCommits.get(commitId);
-    if (!record) return { ok: true, aborted: false };
-    await cleanupPrepared(record);
+    if (record?.status !== "prepared") return { ok: true, aborted: false };
+    record.status = "aborting";
+    try {
+      await cleanupPrepared(record);
+      await unlinkIfPresent(journalPath(commitId));
+    } catch (error) {
+      record.status = "prepared";
+      throw error;
+    }
     preparedCommits.delete(commitId);
-    await clearJournal();
     return { ok: true, aborted: true };
   }
 

@@ -77,7 +77,7 @@ export function applyPlainTextTranslationPlan(plan, translations) {
 function isTranslatableTableCell(value) {
   const text = String(value || "").trim();
   if (!text) return false;
-  return !/^[\s\d.,:+\-*/%=()\[\]{}<>¥￥$€£%‰年月日时分秒]+$/u.test(text);
+  return !/^[\s\d.,:+\-*/%=()[\]{}<>¥￥$€£%‰年月日时分秒]+$/u.test(text);
 }
 
 export function createTableTranslationPlan(rows = []) {

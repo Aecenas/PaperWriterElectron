@@ -67,9 +67,15 @@ export function useKnowledgeReferenceDerived({
   const workspaceRelationshipContextRef = useRef(workspaceRelationshipContextKey);
   workspaceRelationshipContextRef.current = workspaceRelationshipContextKey;
 
+  const referencesByDoc = useMemo(() => new WeakMap(), []);
   const knowledgeReferences = useEditorState({
     editor: structureWorkEditor,
-    selector: ({ editor: activeEditor }) => collectKnowledgeReferences(activeEditor),
+    selector: ({ editor: activeEditor }) => {
+      const doc = activeEditor?.state?.doc;
+      if (!doc) return EMPTY_KNOWLEDGE_REFERENCES;
+      if (!referencesByDoc.has(doc)) referencesByDoc.set(doc, collectKnowledgeReferences(activeEditor));
+      return referencesByDoc.get(doc);
+    },
   }) || EMPTY_KNOWLEDGE_REFERENCES;
 
   const citationOrder = useMemo(

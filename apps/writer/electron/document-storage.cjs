@@ -1,4 +1,5 @@
 const fs = require("node:fs/promises");
+const { discardPartialFile } = require("./temporary-files.cjs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { Transform, Writable } = require("node:stream");
@@ -50,9 +51,8 @@ async function atomicWriteFile(filePath, data, {
   const directory = pathApi.dirname(targetPath);
   const temporaryPath = pathApi.join(directory, `.${pathApi.basename(targetPath)}.${createId()}.tmp`);
   await fsApi.mkdir(directory, { recursive: true });
-  let handle;
+  let handle = await fsApi.open(temporaryPath, "wx");
   try {
-    handle = await fsApi.open(temporaryPath, "wx");
     await handle.writeFile(data);
     await handle.sync();
     await handle.close();
@@ -61,7 +61,7 @@ async function atomicWriteFile(filePath, data, {
     return targetPath;
   } catch (error) {
     try { await handle?.close(); } catch { /* Best effort. */ }
-    try { await fsApi.rm(temporaryPath, { force: true }); } catch { /* Best effort. */ }
+    await discardPartialFile(fsApi, temporaryPath);
     throw error;
   }
 }

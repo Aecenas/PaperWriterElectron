@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import {
   WORKSPACE_GROUP_ID,
   getActiveWorkspaceView,
@@ -130,17 +130,23 @@ export function createAiLayoutPort({
 }
 
 export function useAiLayoutPort(options) {
+  const aiPreviousSidebarsRef = useRef(null);
+  const aiSecondaryPaneLayoutRef = useRef(null);
+  const immersiveSecondaryPaneLayoutRef = useRef(null);
+  const previousImmersiveModeRef = useRef(false);
   return useMemo(
-    () => createAiLayoutPort(options),
+    () => createAiLayoutPort({
+      ...options,
+      aiPreviousSidebarsRef,
+      aiSecondaryPaneLayoutRef,
+      immersiveSecondaryPaneLayoutRef,
+      previousImmersiveModeRef,
+    }),
     [
       options.activeTabIdRef,
-      options.aiPreviousSidebarsRef,
-      options.aiSecondaryPaneLayoutRef,
       options.applyDocument,
       options.commitWorkspaceGroups,
-      options.immersiveSecondaryPaneLayoutRef,
       options.openTabsRef,
-      options.previousImmersiveModeRef,
       options.setActivePane,
       options.setActiveTabId,
       options.setLeftSidebarCollapsed,

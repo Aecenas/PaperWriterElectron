@@ -36,6 +36,9 @@ jobs:
         working-directory: apps/writer/electron
         run: npm.cmd ci --no-audit --no-fund
 
+      - name: Lint renderer, Electron, knowledge and scripts
+        working-directory: apps/writer/frontend
+        run: npm.cmd run lint
       - name: Frontend unit and contract tests
         working-directory: apps/writer/frontend
         run: npm.cmd test

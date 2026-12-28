@@ -1,3 +1,5 @@
+import { normalizePaletteValue } from "../palette-value.js";
+
 export const BASE_USER_TEMPLATE_GROUP_ID = "user-group-default";
 
 export const COLOR_OPTIONS = [
@@ -25,26 +27,6 @@ const COLOR_OPTION_VALUES = new Set(COLOR_OPTIONS.map((color) => color.value.toL
 
 export function normalizeColorValue(value) {
   return normalizePaletteValue(value, COLOR_OPTION_VALUES);
-}
-
-function normalizePaletteValue(value, allowedValues) {
-  if (!value) {
-    return "";
-  }
-  const compact = value.replace(/\s+/g, "").toLowerCase();
-  if (allowedValues.has(compact)) {
-    return compact;
-  }
-  const rgbMatch = compact.match(/^rgb\((\d+),(\d+),(\d+)\)$/);
-  if (!rgbMatch) {
-    return "";
-  }
-  const hex = rgbMatch
-    .slice(1)
-    .map((part) => Number(part).toString(16).padStart(2, "0"))
-    .join("");
-  const normalized = `#${hex}`;
-  return allowedValues.has(normalized) ? normalized : "";
 }
 
 const TEMPLATE_FONT_OPTIONS = [

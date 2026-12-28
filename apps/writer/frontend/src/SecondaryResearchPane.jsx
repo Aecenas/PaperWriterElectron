@@ -22,8 +22,6 @@ export default function SecondaryResearchPane({
   onViewStateChange,
   onOpenExternal,
   onShowInFolder,
-  onCreateCitation,
-  onEditSource,
   onPdfStateChange,
   onOpenTranslationSettings,
   viewId = "",

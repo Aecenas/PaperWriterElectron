@@ -371,7 +371,10 @@ export default function StaticResearchPreview({ item, initialSearch = null, load
             try {
               const url = new URL(anchor.getAttribute("href"));
               if (["http:", "https:"].includes(url.protocol)) void bridge.openExternal?.(url.href);
-            } catch {}
+            } catch {
+              // Ignore malformed or relative links in imported preview HTML.
+              return;
+            }
           }}
           dangerouslySetInnerHTML={{ __html: translation.status === "translated" ? translatedRichHtml : richTextRender.html }}
         />

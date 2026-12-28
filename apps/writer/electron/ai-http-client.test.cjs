@@ -33,6 +33,15 @@ function between(source, startMarker, endMarker) {
   return source.slice(start, end);
 }
 
+function cancelReader(reader, reason) {
+  // Cancellation races with normal completion on both stream implementations.
+  try {
+    reader.cancel(reason)?.catch?.(() => {});
+  } catch {
+    // Some test readers throw synchronously after closing.
+  }
+}
+
 function createHttpRuntimeHarness({
   contentType = "application/json",
   responseText = "",
@@ -73,11 +82,7 @@ function createHttpRuntimeHarness({
     }),
     readReaderChunk,
     readResponseTextLimited: async () => responseText,
-    cancelReader(readerToCancel, reason) {
-      try {
-        readerToCancel.cancel(reason)?.catch?.(() => {});
-      } catch {}
-    },
+    cancelReader,
     throwIfAborted,
     redactSecrets,
     normalizeProviderBaseUrl: (value) => value,
@@ -284,11 +289,7 @@ test("stream completion emits no chunks after a pending read is canceled", async
     }),
     readReaderChunk,
     readResponseTextLimited,
-    cancelReader(readerToCancel, reason) {
-      try {
-        readerToCancel.cancel(reason)?.catch?.(() => {});
-      } catch {}
-    },
+    cancelReader,
     throwIfAborted,
     redactSecrets: (value) => value,
     normalizeProviderBaseUrl: (value) => value,

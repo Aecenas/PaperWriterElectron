@@ -36,9 +36,10 @@ test("packaging uses an explicit runtime allowlist and excludes tests, build scr
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"));
   assert.equal(manifest.build.asar, true);
   assert.equal(manifest.build.electronFuses.onlyLoadAppFromAsar, true);
-  assert.deepEqual(manifest.build.files.slice(0, 10), [
+  assert.deepEqual(manifest.build.files.slice(0, 11), [
     "package.json",
     "*.cjs",
+    "document-values.mjs",
     "!*.test.cjs",
     "!build-preload.cjs",
     "!check-cjs.cjs",
@@ -48,7 +49,7 @@ test("packaging uses an explicit runtime allowlist and excludes tests, build scr
     "!**/*.map",
     "assets/**/*",
   ]);
-  assert.deepEqual(manifest.build.files[10], {
+  assert.deepEqual(manifest.build.files[11], {
     from: "../frontend/dist",
     to: "frontend/dist",
     filter: ["**/*", "!**/*.map"],

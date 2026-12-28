@@ -8,4 +8,8 @@ apps/release/
 .env.local
 .DS_Store
 Thumbs.db
-output/playwright/
+/output/
+/.playwright-cli/
+/test-results/
+playwright-report/
+.eslintcache

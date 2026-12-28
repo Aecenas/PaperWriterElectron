@@ -36,7 +36,12 @@ test("independent decoration channels survive and destroyed editors cancel queue
 
 test("construction errors release the guard, and editable updates retain the latest state", async () => {
   const changes = [];
-  const editor = { setEditable: value => changes.push(value) };
+  const editor = {
+    setEditable(value, emitUpdate = true) {
+      assert.equal(emitUpdate, false);
+      changes.push(value);
+    },
+  };
   assert.throws(() => withEditorNodeViewConstruction(editor, () => { throw new Error("test"); }));
   setEditorEditable(editor, true);
   assert.deepEqual(changes, [true]);

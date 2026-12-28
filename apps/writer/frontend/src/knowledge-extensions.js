@@ -284,7 +284,11 @@ export const KnowledgeReferenceTrigger = Extension.create({
           const element = event.target?.closest?.("[data-footnote-ref], [data-citation-source-id]");
           if (!element) return false;
           let position = view.state.selection.from;
-          try { position = view.posAtDOM(element, 0); } catch {}
+          try {
+            position = view.posAtDOM(element, 0);
+          } catch {
+            // A detached marker has no mapped position. Keep the current selection.
+          }
           return dispatchKnowledgeReferenceOpen(view, position, event, element);
         },
       },

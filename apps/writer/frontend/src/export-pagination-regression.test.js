@@ -176,10 +176,10 @@ test("PDF and page-image execution consume the same captured PageMap snapshot", 
     cleanupImageStage: () => calls.push(["image-cleanup"]),
     cleanupPageMapStage: () => calls.push(["page-map-cleanup"]),
     exportBridge: {
-      exportPdf: async () => ({ canceled: false }),
-      exportPageImages: async (_title, rects) => {
+      exportPdf: async (_title, path) => ({ canceled: false, path }),
+      exportPageImages: async (_title, rects, path) => {
         calls.push(["image-rects", rects]);
-        return { canceled: false, count: rects.length };
+        return { canceled: false, path, count: rects.length };
       },
     },
     mountPageMapSnapshot: (value, mode) => {

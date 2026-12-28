@@ -251,10 +251,10 @@ test("template and export controllers retain their split state and lifecycle anc
     "openTabsRef.current = openTabs;",
     "useExportDialogActions({",
     "const resolveExportTarget = useCallback",
-    "window.document.addEventListener(\"keydown\", handleKeyDown, true);",
+    "useWorkspaceShortcuts({",
     "useExportExecutionActions({",
-    "const handleInsertImage = useCallback",
-    "const updateDocumentSetting = useCallback",
+    "useEditorMediaActions(",
+    "useEditorLinkActions(",
     "useTemplateCatalogActions({",
     "useAiConfigActions({",
   ];

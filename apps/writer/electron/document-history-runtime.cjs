@@ -293,7 +293,7 @@ function createDocumentHistoryRuntime({
   async function removeUnreferencedBlobs(documentId, index) {
     const referenced = new Set(index.entries.map((entry) => entry.sha256));
     const blobsDirectory = path.join(documentDirectory(documentId), "blobs");
-    let entries = [];
+    let entries;
     try {
       entries = await fs.readdir(blobsDirectory, { withFileTypes: true });
     } catch (error) {
@@ -329,7 +329,7 @@ function createDocumentHistoryRuntime({
   }
 
   async function readAllIndexes() {
-    let directories = [];
+    let directories;
     try {
       directories = await fs.readdir(historyRoot(), { withFileTypes: true });
     } catch (error) {

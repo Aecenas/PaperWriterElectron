@@ -90,6 +90,9 @@ test("tab context menu changes only its target document display size", async ({ 
   await page.getByRole("menuitem", { name: /显示大小，当前中/ }).click();
   await page.getByRole("menuitemradio", { name: /^极大 150%$/ }).click();
   await expect(firstTab).toHaveAttribute("aria-selected", "true");
+  await expect(secondTab).toHaveAttribute("aria-selected", "false");
+  await expect(page.locator(".canvas.active-pane .ProseMirror")).toHaveText("甲文档");
+  await expect(page.locator('[data-group-id="secondary"] .group-tab')).toHaveCount(0);
 
   await secondTab.click();
   await expect(page.locator(".canvas.active-pane")).toHaveAttribute("data-page-display-scale", "1.5");

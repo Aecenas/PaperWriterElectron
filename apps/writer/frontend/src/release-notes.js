@@ -1,4 +1,5 @@
 export const RELEASE_PHASE_DEFINITIONS = [
+  { id: "writing-stability", title: "写作稳定性与长文体验" },
   { id: "professional-creation", title: "专业创作与全稿工作流" },
   { id: "research-workspace", title: "研究写作与双编辑组" },
   { id: "intelligent-collaboration", title: "智能协作与安全底座" },
@@ -7,6 +8,22 @@ export const RELEASE_PHASE_DEFINITIONS = [
 ];
 
 export const RELEASE_NOTES = [
+  {
+    version: "1.2.5",
+    phaseId: "writing-stability",
+    scale: "major",
+    date: "2026-12-28",
+    title: "信笺保存保护与长文性能升级",
+    changes: [
+      "修复切换标签后立即保存时可能写入上一篇信笺正文的问题，左右编辑组均已覆盖。",
+      "修复打开已有信笺时偶尔多出未保存空白标签的问题，未编辑即可正常关窗。",
+      "加强冲突处理、历史恢复和退出时的保护，保留等待期间新写入的内容。",
+      "减少长文输入时的重复计算，改善多段落、多图片信笺的编辑响应，减少反复开关标签后的内存占用。",
+      "修复编辑已有 AI 模型时无法保存的问题。只改显示名称会保留连接测试结果，修改模型或请求参数后需要重新测试。",
+      "修复模板选择窗口中 Tab 和 Shift+Tab 无法循环切换焦点的问题。",
+      "改善导出失败时的提示，明确已写出的页数及保存位置。",
+    ],
+  },
   {
     version: "1.2.3",
     phaseId: "professional-creation",
@@ -440,7 +457,9 @@ export function buildReleasePhases(releases = RELEASE_NOTES) {
       oldestRelease,
       majorCount: majorReleases.length,
       minorCount: phaseReleases.length - majorReleases.length,
-      versionRange: oldestRelease && latestRelease ? `V${oldestRelease.version} — V${latestRelease.version}` : "",
+      versionRange: phaseReleases.length === 1
+        ? `V${latestRelease.version}`
+        : oldestRelease && latestRelease ? `V${oldestRelease.version} — V${latestRelease.version}` : "",
     };
   });
 }

@@ -13,9 +13,9 @@
 
 需要调整这些契约时，应将其作为独立产品或数据迁移处理，不能夹带在模块化重构中。
 
-## 本次拆分结果
+## 早期模块化快照
 
-以下行数是本次重构完成时的快照，只用于说明热点已经收敛，不是新的硬性门槛：
+下表保留首轮拆分时的历史行数。后续迭代的测试数据见[工程基线](baseline/README.md)及各阶段记录。
 
 | 组合根 | 拆分前 | 拆分后 |
 | --- | ---: | ---: |
@@ -63,7 +63,15 @@ App / 顶层页面
 
 领域内部文件不应反向导入 `App.jsx`，调用方也不应绕过 `index.js` 依赖另一个领域的内部文件。确需跨领域复用的纯函数，应先下沉到职责明确的共享叶子模块，且保持依赖图无循环。
 
-`App.jsx` 现在负责领域组合、编辑器实例、顶层布局、全局弹窗挂载和窄 adapter，不再直接实现文件工作区、会话或持久化事务。后续迁移仍应按完整不变量边界移动状态，而不是只搬 JSX。
+### 双编辑器与交互边界
+
+`App.jsx` 负责装配、顶层布局、弹窗挂载和跨领域协调。两侧的编辑器实例由 `document-workspace/use-document-editors.js` 连接到同一个 `editor-session.js` 会话。每侧独立记录正文归属、加载次序和选区。会话只依赖工作区已有的文档、分组和版本接口。切换模板、AI 或沉浸模式时保留同一会话。
+
+- 标签和文件位置以文档和分组存储为准。编辑器装载正文前，快照从目标文档取值，跳过原编辑器的 HTML、批注、滚动位置和 JSON 缓存。
+- 输入事务只登记修改、版本和编辑来源。保存或捕获会话时再读取实时正文。手动保存与恢复草稿的版本各自结算，写入期间的后续编辑保留脏标记。
+- 选文件和重命名书签等跨越等待的操作通过 `captureTarget()` 校验当前窗格、标签、可编辑状态和正文加载次序。依赖精确选区的表情、公式和图表还要验证文档版本。
+- `controllers/workspace-shortcuts.js` 按顺序处理工作区命令和沉浸模式快捷键，已被弹窗或搜索消费的按键不再下传。布局快照由 `ai-layout-port.js` 持有。
+- 编辑操作分别在 `controllers/editor-elements.js`、`editor-media.js`、`editor-links.js` 中处理。`controllers/document-overlays.js` 绑定历史窗口、菜单目标和返回焦点。依赖 JSX 的组合逻辑由应用直接导入，避免纯 Node 测试加载组件树。
 
 ## 浏览器桥
 
@@ -110,6 +118,17 @@ App / 顶层页面
 
 有状态能力分别由 AI、文档存储与资源、导出、文件系统、资料和工作区 runtime 持有。`main.cjs` 只组合这些 runtime、registrar、窗口生命周期和退出清理；保存队列、watcher generation、AI request registry 等私有状态不能重新搬回组合根。
 
+### 主进程退出与文档转换
+
+`application-shutdown.cjs` 串联退出清理。先停止组稿和离线词典，再关闭工作区、资料、AI 和协作任务，最后依次等待文档写入和资源暂存清理。多次触发 `before-quit` 共用一次清理。后台任务失败时记录服务名称并继续收尾。
+
+- 工作区首次搜索共享初始化任务。退出时先取消搜索，关闭监听器，再等正在执行的索引任务结束。资料库切换时，在删除旧缓存前先等待已经开始的写入。
+- `temporary-files.cjs` 统一独占复制和失败清理。临时文件创建冲突时保留已有文件。原子写入按创建、写入、同步、关闭、重命名依次完成。
+- `document-interchange.cjs` 保留对外接口和文件读写编排。Markdown、DOCX、引用、HTML 与资源上限分别由 `interchange-*.cjs` 处理。`docx-blocks.cjs` 把已清理的正文解析为段落、列表、表格和行内内容，禁止在解析过程中读文件。
+- `document-values.mjs` 是两端共用的纯数据模块，随 Electron 主程序打包，Vite 直接导入。保持同步且无宿主依赖。旧资料 ID 和 CSL 字段名沿用各端的输入规则，落盘校验和自定义样式的完整性校验仍由主进程负责。
+
+### AI 运行时
+
 AI精灵由 `help-assistant-runtime.cjs` 在主进程持有检索、提示构造、单请求注册表和独立原子 JSON 历史。每次有效提问都会进入任务模型；常驻产品概览和相关知识检索只作为 RAG 上下文，不参与决定是否调用模型。`apps/writer/knowledge/` 的两层版本化源同时生成帮助中心主题与 Electron 检索索引；构建检查会拒绝失效关联、引用、版本和陈旧生成物。renderer 通过专用 bridge/IPC 只提交会话标识、请求标识和问题，不能提交知识块、正文或其他文档上下文。
 
 AI 协作由 `ai-collaboration-runtime.cjs` 持有工作区只读检索、来源快照校验和两阶段提交；renderer 只负责意图选择、结构化方案校验及逐项审阅。资料翻译则由 `research-translation-runtime.cjs` 完成任务模型选择、分批请求和结构化响应修复，renderer 负责从当前预览提取安全文本块、定位临时译文和维护仅本次运行有效的 LRU 缓存。两条链路均通过独立 IPC 注册，不复用可携带任意正文的通用消息入口。
@@ -132,7 +151,7 @@ npm.cmd run preload:build
 
 ## CSS 层叠
 
-`styles.css` 是唯一的应用样式入口，仅按以下严格顺序导入十一个片段：
+`main.jsx` 在应用组件后引入 `styles.css`。该文件只负责全局样式的导入，按以下顺序加载十一个片段。
 
 1. `styles-foundation.css`
 2. `styles-sidebar-templates.css`
@@ -146,7 +165,9 @@ npm.cmd run preload:build
 10. `styles-status-export-help.css`
 11. `styles-output-responsive.css`
 
-这些文件的顺序由 `style-bundle-contract.test.js` 固定；移动选择器、改变片段顺序或在 `styles.css` 添加声明都可能改变 UI。合法的视觉变更应单独评审，并更新相应截图基线。
+全局顺序由 `style-bundle-contract.test.js` 固定。组件还会单独引入样式，例如 `App.jsx` 引入 `workspace-features.css`，资料阅读器引入 `research-workspace.css`。这些文件中的普通选择器依然参与全局层叠。移动导入前要核对生产构建结果，尤其是异步面板、打印样式和窄窗口覆盖规则。
+
+文件夹和资料搜索共用 `.workspace-search-palette`，基础规则位于 `workspace-features.css`，窄屏覆盖紧随其后。同一属性的连续声明有时提供兼容回退，例如视口高度的 `vh` 与 `dvh`，分页中的 `avoid` 与 `avoid-column`。
 
 ## 不可破坏的不变量
 
@@ -162,31 +183,23 @@ npm.cmd run preload:build
 
 ## 验证命令
 
-在仓库根目录使用原生 PowerShell；Windows 下使用 `npm.cmd` 可避免脚本执行策略影响。
-
-前端单元测试、生产构建和 E2E：
+以下命令从仓库根目录运行，使用 Windows PowerShell 和 Node 24。首次恢复依赖时在两个包目录分别执行 `npm.cmd ci`，再运行前端的 `test:e2e:install` 安装 Chromium。
 
 ```powershell
-Set-Location apps/writer/frontend
-npm.cmd test
-npm.cmd run build
-npm.cmd run check:bundle
-npm.cmd run test:e2e
-npm.cmd run test:electron-smoke
+npm.cmd --prefix apps/writer/frontend run lint
+npm.cmd --prefix apps/writer/frontend test
+npm.cmd --prefix apps/writer/electron run check
+npm.cmd --prefix apps/writer/electron test
+npm.cmd --prefix apps/writer/frontend run build
+npm.cmd --prefix apps/writer/frontend run check:bundle
+npm.cmd --prefix apps/writer/frontend run test:e2e:only
+npm.cmd --prefix apps/writer/frontend run test:visual
+npm.cmd --prefix apps/writer/frontend run test:electron-smoke
 ```
 
-Electron 语法、preload 新鲜度、契约和单元测试：
+`lint` 使用前端安装的 ESLint，覆盖前端、Electron、知识库脚本和仓库脚本。CI 单独运行此项。Electron 的 `check` 递归检查 CJS 语法，并验证 preload 和知识库生成物。浏览器交互和视觉测试都使用当前构建，按顺序运行以免争用预览端口。
 
-```powershell
-Set-Location apps/writer/electron
-npm.cmd run check
-npm.cmd test
-npm.cmd run test:packaged-smoke
-```
-
-`check` 会递归检查 Electron 目录下所有 CJS 文件，因此新拆出的 `.cjs` 不需要再手工加入文件清单。
-
-正式打包入口统一先执行 `release:prepare`。该门禁会覆盖递归前端测试、生产构建与体积预算、Playwright E2E、真实 Electron preload/IPC 和关闭握手；生成 `win-unpacked` 后再用 packaged smoke 验证 ASAR 页面和打包 preload。
+正式打包先执行 `release:prepare`，覆盖两端 Node 测试、生成物、生产构建、体积预算、交互测试和真实 Electron 冒烟。静态检查、视觉对照与打包后冒烟需单独执行。生成 `apps/release/win-unpacked` 后，运行 `npm.cmd --prefix apps/writer/electron run test:packaged-smoke` 验证 ASAR 页面和打包后的 preload。
 
 启动器静态检查和 prerequisites smoke：
 
@@ -198,21 +211,14 @@ Set-Location <仓库根目录>
 
 涉及布局、层叠、焦点或交互的改动，还应在固定窗口尺寸下对照重构前后截图，并覆盖打开/编辑/保存、自动保存恢复、外部冲突、双编辑组、导入导出、资料阅读、AI 启停与应用、关闭更新等关键流程。
 
-2026-08-06 的验收基线为：
-
-- 前端递归单元与静态安全测试 653/653。
-- Electron 契约与单元测试合计 584/584，`check` 覆盖 175 个 CJS 文件；PDF/DOCX worker 测试在独立 Node 测试进程中运行，并以纯 JS 几何 shim 隔离 PDF.js 的原生 Canvas 绑定。
-- Playwright 关键流程 25/25；源码 Electron smoke 与 packaged Electron smoke 通过。
-- 前端产物 120.57 MiB（预算 125 MiB），其中字体 21.17 MiB（预算 22 MiB），无 source map；完整中文字体从 TTF 48.45 MiB 压缩为全覆盖 WOFF2 20.15 MiB。
-- `app.asar` 为 163,125,643 字节、2,517 个条目，测试、source map、构建脚本和 preload 源码命中数均为 0。
-- 构建 CSS 为 `index-CsCTvpSw.css`、537,153 字节，SHA-256 为 `B269429DCBC70CF108B9CC2507F0CCD1CD6ECFE8B425EA329620D1A392F140EE`。
+[测试与故障回归](baseline/phase-6.md)列出了真实进程、旧版文档、复杂导出和基准测试的复现方式。[代码质量与维护](baseline/phase-7.md)说明静态检查规则。[最终验收](baseline/phase-8.md)汇总打包、兼容性与性能验证。测试数量、产物哈希与耗时随版本变化，以对应阶段实测为准。
 
 ## 新增领域的规则
 
 1. 先定义职责边界和公共入口，再移动代码；不要以“低于某个行数”为拆分目标。
 2. 新前端领域优先提供 `index.js`，调用方只依赖其公共导出；领域内部保持单向依赖。
 3. 新 IPC 领域提供 `*-ipc.cjs` registrar，通过 `main.cjs` 显式注入依赖，并由可信 registrar 注册。
-4. 新 preload 能力先加入对应 `preload-src/*-api.cjs`，再生成 `preload.cjs`，同时维护 117-key/120-key 两侧契约。
-5. 新 CSS 仍从唯一入口进入；不得通过组件局部 import 隐式改变全局层叠顺序。
+4. 新 preload 能力先加入对应 `preload-src/*-api.cjs`，再生成 `preload.cjs`，同步核对桌面桥和浏览器预览桥的契约测试。
+5. 全局样式放入现有片段，组件样式限定在对应容器内。检查动态类名和第三方生成的标记后再删除选择器。
 6. 测试优先验证模块行为、IPC/bridge 契约和安全不变量。不要把测试固定在 `App.jsx`、`main.cjs` 或旧 monolith 中的源码位置；只有明确的静态安全规则才应检查源码形态。
 7. 每次迁移保持可回滚，并在继续下一个领域前跑完与风险相称的测试、构建和视觉验证。

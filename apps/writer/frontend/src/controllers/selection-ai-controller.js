@@ -358,7 +358,6 @@ export function createSelectionAiController({
   };
   const createSession = ({
     tabId,
-    selection,
     selectedText,
     anchor,
     target,
@@ -414,7 +413,6 @@ export function createSelectionAiController({
     if (!canCreateSession(tabId)) return false;
     const session = createSession({
       tabId,
-      selection,
       selectedText,
       anchor,
       target,

@@ -432,7 +432,10 @@ async function mapWithConcurrency(
       }
     },
   );
-  await Promise.all(workers);
+  // Drain the other extraction workers even when the first one aborts.
+  const settled = await Promise.allSettled(workers);
+  const failed = settled.find((entry) => entry.status === "rejected");
+  if (failed) throw failed.reason;
   return results;
 }
 
@@ -616,7 +619,7 @@ function createResearchSearchIndex({
         const key = normalizedRelativePathKey(entry.relativePath, { platform });
         const source = fileSourceByPath.get(key) || null;
         const cached = cachedFiles.get(key);
-        let record = null;
+        let record;
         let extractedNew = false;
         let reusedCached = false;
         const forcedInvalidation = [...invalidatedPathsForBuild].some(
@@ -810,6 +813,7 @@ function createResearchSearchIndex({
     buildController?.abort(new Error("资料库已切换"));
     buildListeners.clear();
     dirty = true;
+    return buildPromise;
   }
 
   async function search(
@@ -963,6 +967,23 @@ function createResearchSearchManager({
   const indexes = new Map();
   const activeRequests = new Map();
   const knownCachePaths = new Set();
+  const retiring = new Set();
+
+  function retire(index) {
+    const pending = index.dispose();
+    if (!pending) return;
+    retiring.add(pending);
+    const done = () => retiring.delete(pending);
+    pending.then(done, done);
+  }
+
+  function stopIndexes(reason) {
+    for (const controller of activeRequests.values()) controller.abort(new Error(reason));
+    activeRequests.clear();
+    for (const entry of indexes.values()) retire(entry.index);
+    indexes.clear();
+    return Promise.allSettled([...retiring]);
+  }
 
   function requestKey(libraryId, requestId) {
     return `${String(libraryId || "")}\u0000${String(requestId || "")}`;
@@ -992,7 +1013,7 @@ function createResearchSearchManager({
     const rootKey = cacheIdentity(libraryId, root.rootPath);
     const existing = indexes.get(libraryId);
     if (existing?.rootKey === rootKey) return existing.index;
-    existing?.index.dispose();
+    if (existing) retire(existing.index);
     const cachePath = pathApi.join(
       pathApi.resolve(userDataPath),
       RESEARCH_SEARCH_CACHE_FOLDER,
@@ -1033,11 +1054,11 @@ function createResearchSearchManager({
         indexState: "idle",
       };
     }
+    const index = indexFor(libraryId);
     const key = requestKey(libraryId, requestId);
     activeRequests.get(key)?.abort();
     const controller = new AbortController();
     activeRequests.set(key, controller);
-    const index = indexFor(libraryId);
     const progress = createProgressSink((event) => onProgress?.({
       libraryId,
       requestId,
@@ -1152,12 +1173,7 @@ function createResearchSearchManager({
     libraryId = "",
     rootPath = "",
   } = {}) {
-    for (const controller of activeRequests.values()) {
-      controller.abort(new Error("资料库已切换"));
-    }
-    activeRequests.clear();
-    for (const entry of indexes.values()) entry.index.dispose();
-    indexes.clear();
+    const drained = stopIndexes("资料库已切换");
     if (deleteCache) {
       if (libraryId && rootPath) {
         const rootKey = cacheIdentity(libraryId, rootPath);
@@ -1169,6 +1185,9 @@ function createResearchSearchManager({
       }
       const targets = [...knownCachePaths];
       knownCachePaths.clear();
+      // A write that has already reached rename cannot be canceled. Remove its
+      // output only after all builds detached from this root have settled.
+      await drained;
       await Promise.all(targets.map(async (cachePath) => {
         try {
           await fsApi.rm(cachePath, { force: true });
@@ -1180,12 +1199,7 @@ function createResearchSearchManager({
   }
 
   function shutdown() {
-    for (const controller of activeRequests.values()) {
-      controller.abort(new Error("应用正在退出"));
-    }
-    activeRequests.clear();
-    for (const entry of indexes.values()) entry.index.dispose();
-    indexes.clear();
+    return stopIndexes("应用正在退出");
   }
 
   function stats() {

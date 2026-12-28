@@ -1,3 +1,7 @@
+import { normalizePaletteValue } from "../palette-value.js";
+
+export { normalizePaletteValue };
+
 export const BACKGROUND_COLOR_OPTIONS = [
   { label: "无背景", value: "" },
   { label: "杏黄水彩", value: "#f6e2a9" },
@@ -21,26 +25,6 @@ export const UNDERLINE_STYLE_VALUES = new Set(UNDERLINE_STYLE_OPTIONS.map((optio
 
 export function normalizeBackgroundColorValue(value) {
   return normalizePaletteValue(value, BACKGROUND_COLOR_OPTION_VALUES);
-}
-
-export function normalizePaletteValue(value, allowedValues) {
-  if (!value) {
-    return "";
-  }
-  const compact = value.replace(/\s+/g, "").toLowerCase();
-  if (allowedValues.has(compact)) {
-    return compact;
-  }
-  const rgbMatch = compact.match(/^rgb\((\d+),(\d+),(\d+)\)$/);
-  if (!rgbMatch) {
-    return "";
-  }
-  const hex = rgbMatch
-    .slice(1)
-    .map((part) => Number(part).toString(16).padStart(2, "0"))
-    .join("");
-  const normalized = `#${hex}`;
-  return allowedValues.has(normalized) ? normalized : "";
 }
 
 export function normalizeUnderlineStyle(value) {

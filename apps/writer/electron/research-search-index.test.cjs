@@ -373,6 +373,42 @@ test("document traversal stops at the configured file cap and returns a warning 
   manager.shutdown();
 });
 
+test("an invalid library never leaves an active request behind", async (t) => {
+  const root = await createTemporaryRoot(t);
+  const harness = createLibraryHarness(root);
+  const manager = createResearchSearchManager({
+    library: harness.library, extractFile: harness.extractFile, userDataPath: root, atomicWriteFile,
+  });
+  await assert.rejects(manager.search({ libraryId: "detached", query: "q" }), /资料库能力已失效/);
+  assert.equal(manager.stats().activeRequests, 0);
+});
+
+test("clearing the library waits for its last cache write before deleting derived data", async (t) => {
+  const rootPath = await createTemporaryRoot(t);
+  const harness = createLibraryHarness(rootPath);
+  const started = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const events = [];
+  const manager = createResearchSearchManager({
+    library: harness.library, extractFile: harness.extractFile,
+    userDataPath: path.join(rootPath, "user-data"),
+    async atomicWriteFile() {
+      started.resolve();
+      await gate.promise;
+      events.push("written");
+    },
+    fsApi: { ...fs, rm: async () => { events.push("deleted"); } },
+  });
+  const search = manager.search({ libraryId: "library-1", requestId: "delayed", query: "资料" });
+  await started.promise;
+  const clearing = manager.clear({ deleteCache: true });
+  gate.resolve();
+  await clearing;
+  assert.equal((await search).canceled, true);
+  assert.deepEqual(events, ["written", "deleted"]);
+  assert.deepEqual(manager.stats(), { indexes: [], activeRequests: 0 });
+});
+
 test("clearing a detached root deletes its prior-session derived cache without first opening an index", async (t) => {
   const rootPath = await createTemporaryRoot(t);
   const userDataPath = path.join(rootPath, "user-data");

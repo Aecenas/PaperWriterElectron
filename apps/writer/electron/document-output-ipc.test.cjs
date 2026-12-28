@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const fsPromises = require("node:fs/promises");
+const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 
@@ -124,8 +125,9 @@ function createHarness(options = {}) {
     async atomicWriteFile(...args) {
       calls.atomicWrites.push(args);
       if (options.writeError) throw options.writeError;
+      await options.writeFile?.(...args);
     },
-    fs: {
+    fs: options.fs || {
       async mkdir(...args) {
         calls.mkdirs.push(args);
       },
@@ -314,10 +316,10 @@ test("page image export captures bounded clips, writes in order, and detaches it
     ),
     {
       canceled: false,
-      path: "C:\\authorized\\pages",
+      path: "C:\\authorized\\pages\\safe-Draft",
       files: [
-        "C:\\authorized\\pages\\safe-Draft-01.png",
-        "C:\\authorized\\pages\\safe-Draft-02.png",
+        "C:\\authorized\\pages\\safe-Draft\\safe-Draft-01.png",
+        "C:\\authorized\\pages\\safe-Draft\\safe-Draft-02.png",
       ],
       count: 2,
     },
@@ -326,10 +328,10 @@ test("page image export captures bounded clips, writes in order, and detaches it
     "C:\\selected\\pages",
     "images",
   ]]);
-  assert.deepEqual(harness.calls.mkdirs, [[
-    "C:\\authorized\\pages",
-    { recursive: true },
-  ]]);
+  assert.deepEqual(harness.calls.mkdirs, [
+    ["C:\\authorized\\pages", { recursive: true }],
+    ["C:\\authorized\\pages\\safe-Draft"],
+  ]);
   assert.deepEqual(harness.calls.debuggerAttach, ["1.3"]);
   assert.equal(harness.calls.debuggerDetach, 1);
   assert.deepEqual(harness.calls.debuggerCommands, [
@@ -354,11 +356,11 @@ test("page image export captures bounded clips, writes in order, and detaches it
     ]),
     [
       [
-        "C:\\authorized\\pages\\safe-Draft-01.png",
+        "C:\\authorized\\pages\\safe-Draft\\safe-Draft-01.png",
         "capture:1,2,300,400",
       ],
       [
-        "C:\\authorized\\pages\\safe-Draft-02.png",
+        "C:\\authorized\\pages\\safe-Draft\\safe-Draft-02.png",
         "capture:10,20,500,600",
       ],
     ],
@@ -401,6 +403,51 @@ test("page image export captures bounded clips, writes in order, and detaches it
       },
     ],
   ]);
+});
+
+test("repeated image exports keep their own page sets and preserve existing files", async (t) => {
+  const root = await fsPromises.mkdtemp(path.join(os.tmpdir(), "paperwriter-image-export-"));
+  t.after(() => fsPromises.rm(root, { recursive: true, force: true }));
+  const oldImage = path.join(root, "safe-Draft-01.png");
+  await fsPromises.writeFile(oldImage, "old data");
+  const harness = createHarness({ fs: fsPromises, writeFile: fsPromises.writeFile, consumedTarget: root });
+  const exportImages = harness.handlers.get("document:export-page-images");
+  const rect = { x: 0, y: 0, width: 100, height: 100 };
+  const first = await exportImages({}, "Draft", [rect, rect], root);
+  const second = await exportImages({}, "Draft", [rect], root);
+  assert.notEqual(first.path, second.path);
+  assert.deepEqual((await fsPromises.readdir(first.path)).sort(), ["safe-Draft-01.png", "safe-Draft-02.png"]);
+  assert.deepEqual(await fsPromises.readdir(second.path), ["safe-Draft-01.png"]);
+  assert.equal(await fsPromises.readFile(oldImage, "utf8"), "old data");
+});
+
+test("a failed second page reports the partial directory and a retry exports separately", async (t) => {
+  const root = await fsPromises.mkdtemp(path.join(os.tmpdir(), "paperwriter-image-export-"));
+  t.after(() => fsPromises.rm(root, { recursive: true, force: true }));
+  let writes = 0;
+  const harness = createHarness({
+    fs: fsPromises,
+    consumedTarget: root,
+    async writeFile(...args) {
+      if (++writes === 2) throw new Error("Disk full");
+      await fsPromises.writeFile(...args);
+    },
+  });
+  const exportImages = harness.handlers.get("document:export-page-images");
+  const rect = { x: 0, y: 0, width: 100, height: 100 };
+  const partial = path.join(root, "safe-Draft");
+  await assert.rejects(exportImages({}, "Draft", [rect, rect], root), (error) => {
+    assert.match(error.message, /Disk full/);
+    assert.match(error.message, /已写入 1 页，共 2 页/);
+    assert.ok(error.message.includes(partial));
+    return true;
+  });
+  assert.equal(harness.calls.debuggerDetach, 1);
+  const retry = await exportImages({}, "Draft", [rect, rect], root);
+  assert.notEqual(retry.path, partial);
+  assert.equal(retry.count, 2);
+  assert.deepEqual(await fsPromises.readdir(partial), ["safe-Draft-01.png"]);
+  assert.equal((await fsPromises.readdir(retry.path)).length, 2);
 });
 
 test("page image export leaves an existing debugger attached and detaches its own on failure", async () => {

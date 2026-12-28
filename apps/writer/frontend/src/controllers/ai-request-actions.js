@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { createAiStreamEventHandlers } from "./ai-stream-lifecycle.js";
 import { bridge } from "../bridge.js";
 import {
   AI_CHAT_SYSTEM_PREFIX,
@@ -48,6 +49,22 @@ export function createAiRequestActions({
   updateOptimizeStateForKey,
   writingWorkspaceRoot,
 }) {
+  const startGeneration = async (payload) => {
+    let result;
+    try {
+      result = await aiBridge.generateAi?.(payload);
+    } catch (error) {
+      result = { ok: false, message: error?.message };
+    }
+    if (result?.ok) return;
+
+    // A terminal event or Save As can arrive before the start reply.
+    const { handleError } = createAiStreamEventHandlers({
+      now, registry, showStatus, updateChatStateForKey, updateOptimizeStateForKey,
+    });
+    handleError({ requestId: payload.requestId, message: result?.message || "AI 生成启动失败" });
+  };
+
   const handleStopAi = () => {
     registry.cancelActive((requestId) => aiBridge.cancelAi?.(requestId));
   };
@@ -92,7 +109,7 @@ export function createAiRequestActions({
       requestId,
       startedAt,
     });
-    const result = await aiBridge.generateAi?.({
+    await startGeneration({
       requestId,
       provider: effectiveAiConfig.provider,
       modelId: effectiveAiConfig.modelId,
@@ -100,15 +117,6 @@ export function createAiRequestActions({
       workspacePath: writingWorkspaceRoot,
       documentPath: currentPath,
     });
-    if (!result?.ok) {
-      registry.retireStartFailure(requestId);
-      updateOptimizeStateForKey(documentKey, {
-        status: "error",
-        error: result?.message || "AI 生成启动失败",
-        elapsedSeconds: 0,
-      });
-      showStatus(result?.message || "AI 生成启动失败", "warning");
-    }
   };
 
   const handleSendAiChat = async () => {
@@ -212,7 +220,7 @@ export function createAiRequestActions({
       startedAt,
     });
 
-    const result = await aiBridge.generateAi?.({
+    await startGeneration({
       requestId,
       provider: effectiveAiConfig.provider,
       modelId: effectiveAiConfig.modelId,
@@ -225,21 +233,6 @@ export function createAiRequestActions({
         codexImages: attachOriginalImages ? chatContext.images : [],
       } : {}),
     });
-    if (!result?.ok) {
-      const message = result?.message || "AI 生成启动失败";
-      registry.retireStartFailure(requestId);
-      updateChatStateForKey(documentKey, (chat) => ({
-        ...chat,
-        status: "error",
-        error: message,
-        messages: chat.messages.map((item) => (
-          item.id === assistantMessage.id
-            ? { ...item, content: message, status: "error" }
-            : item
-        )),
-      }));
-      showStatus(message, "warning");
-    }
   };
 
   const handleClearAiChat = () => {

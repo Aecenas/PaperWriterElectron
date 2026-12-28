@@ -166,7 +166,7 @@ function createCitationRuntime({
       const data = resolvedFormat === "csl-json" ? JSON.parse(input) : input;
       cite = new Cite(data);
     } catch (error) {
-      throw new Error(`文献解析失败：${cleanText(error?.message || error, 500)}`);
+      throw new Error(`文献解析失败：${cleanText(error?.message || error, 500)}`, { cause: error });
     }
     const sources = cite.data.slice(0, MAX_ITEMS).map((item) => cslToCitationSource(item, idFactory)).filter(Boolean);
     return { format: resolvedFormat, sources, truncated: cite.data.length > MAX_ITEMS };
@@ -294,7 +294,7 @@ function createCitationRuntime({
         template: style.template,
       });
     } catch (error) {
-      throw new Error(`CSL 排版失败：${cleanText(error?.message || error, 500)}`);
+      throw new Error(`CSL 排版失败：${cleanText(error?.message || error, 500)}`, { cause: error });
     }
     const entries = [];
     const entryIds = [];
@@ -481,7 +481,7 @@ function createCitationRuntime({
           continue;
         }
         if (error?.name === "AbortError") {
-          throw new Error("文献服务请求超时");
+          throw new Error("文献服务请求超时", { cause: error });
         }
         throw error;
       } finally {

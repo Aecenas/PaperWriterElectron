@@ -15,7 +15,11 @@ import {
   readCanvasScrollState,
   restoreCanvasScrollState,
 } from "../document-workspace/canvas-state.js";
-import { createProfessionalDocxRenderedHtml } from "../export/professional-docx-renders.js";
+
+async function prepareDocxRenders(options) {
+  const { createProfessionalDocxRenderedHtml } = await import("../export/professional-docx-renders.js");
+  return createProfessionalDocxRenderedHtml(options);
+}
 
 export function useExportDialogState() {
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
@@ -105,6 +109,14 @@ export function useExportDialogActions({
   return { handleOpenExportDialog, handleCloseExportDialog };
 }
 
+function exportCompleted(result) {
+  if (result?.canceled) return false;
+  if (result?.ok === false || !result?.path) {
+    throw new Error(result?.message || result?.error || "导出未返回文件路径，请检查保存位置后重试");
+  }
+  return true;
+}
+
 export function createExportExecutionActions({
   applyPrintBackground = applyPrintPaperBackground,
   capturePageMapSnapshot = capturePageMapExportSnapshot,
@@ -114,7 +126,7 @@ export function createExportExecutionActions({
   mountPageMapSnapshot = mountPageMapExportSnapshot,
   prepareImageRects = prepareImageExportRects,
   preparePageMapRects = preparePageMapImageExportRects,
-  prepareProfessionalDocxHtml = createProfessionalDocxRenderedHtml,
+  prepareProfessionalDocxHtml = prepareDocxRenders,
   readCanvasScroll = readCanvasScrollState,
   resolveExportTarget,
   restoreCanvasScroll = restoreCanvasScrollState,
@@ -145,7 +157,7 @@ export function createExportExecutionActions({
       restorePrintPaperBackground = applyPrintBackground(printSheet);
       await new Promise((resolve) => windowObject.requestAnimationFrame(resolve));
       const result = await exportBridge.exportPdf(nextDocument.title, targetPath);
-      if (!result?.canceled) {
+      if (exportCompleted(result)) {
         showStatus("PDF 已导出", "success");
       }
       return result;
@@ -182,7 +194,7 @@ export function createExportExecutionActions({
         return { canceled: true, reason: "empty" };
       }
       const result = await exportBridge.exportPageImages(nextDocument.title, pageRects, targetPath);
-      if (!result?.canceled) {
+      if (exportCompleted(result)) {
         showStatus(`已导出 ${result.count || pageRects.length} 张图片`, "success");
       }
       return result;
@@ -224,7 +236,7 @@ export function createExportExecutionActions({
       targetPath,
       renderedHtml,
     );
-    if (!result?.canceled) {
+    if (exportCompleted(result)) {
       const warnings = Array.isArray(result?.warnings) ? result.warnings : [];
       showStatus(warnings.length ? `${format.toUpperCase()} 已导出；有 ${warnings.length} 项降级` : `${format.toUpperCase()} 已导出`, warnings.length ? "warning" : "success");
     }

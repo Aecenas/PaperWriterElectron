@@ -292,10 +292,10 @@ test("application integration keeps one EditorContent and stores page view outsi
 test("opening the secondary workspace changes a primary spread to single-page mode", async () => {
   const appSource = await readFile(new URL("./App.jsx", import.meta.url), "utf8");
   const modeHandler = appSource.match(
-    /const handleSetDocumentPageViewMode[\s\S]*?\n  \]\);/,
+    /const handleSetDocumentPageViewMode[\s\S]*?\n {2}\]\);/,
   )?.[0] || "";
   const secondaryPreparation = appSource.match(
-    /const prepareSecondaryPanePageView[\s\S]*?\n  \}, \[getPageViewStateForTab, updatePageViewStateForTab\]\);/,
+    /const prepareSecondaryPanePageView[\s\S]*?\n {2}\}, \[getPageViewStateForTab, updatePageViewStateForTab\]\);/,
   )?.[0] || "";
 
   assert.match(
@@ -315,13 +315,13 @@ test("opening the secondary workspace changes a primary spread to single-page mo
 test("display presets persist across page modes and AI only suppresses their rendering", async () => {
   const appSource = await readFile(new URL("./App.jsx", import.meta.url), "utf8");
   const sizeHandler = appSource.match(
-    /const handleSetDocumentDisplaySize[\s\S]*?\n  \}, \[getPageViewStateForTab, updatePageViewStateForTab\]\);/,
+    /const handleSetDocumentDisplaySize[\s\S]*?\n {2}\}, \[getPageViewStateForTab, updatePageViewStateForTab\]\);/,
   )?.[0] || "";
   const modeHandler = appSource.match(
-    /const handleSetDocumentPageViewMode[\s\S]*?\n  \]\);/,
+    /const handleSetDocumentPageViewMode[\s\S]*?\n {2}\]\);/,
   )?.[0] || "";
   const aiViewEffect = appSource.match(
-    /useEffect\(\(\) => \{\n    if \(!aiMode \|\| !activeTabId\) return;[\s\S]*?\n  \],\n  \);/,
+    /useEffect\(\(\) => \{\n {4}if \(!aiMode \|\| !activeTabId\) return;[\s\S]*?\n {2}\],\n {2}\);/,
   )?.[0] || "";
   assert.match(sizeHandler, /applyPageDisplaySize\(current, displaySize\)/);
   assert.doesNotMatch(sizeHandler, /handleSelectGroupView|handleMoveGroupDocument/);

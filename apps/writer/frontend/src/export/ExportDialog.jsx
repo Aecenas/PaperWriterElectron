@@ -26,6 +26,7 @@ export default function ExportDialog({
 }) {
   const [format, setFormat] = useState("pdf");
   const [targetPath, setTargetPath] = useState("");
+  const [outputPath, setOutputPath] = useState("");
   const [status, setStatus] = useState("idle");
   const [progress, setProgress] = useState(0);
   const [progressMessage, setProgressMessage] = useState("选择格式与保存位置后开始导出");
@@ -42,6 +43,7 @@ export default function ExportDialog({
     }
     setFormat("pdf");
     setTargetPath("");
+    setOutputPath("");
     setStatus("idle");
     setProgress(0);
     setProgressMessage("选择格式与保存位置后开始导出");
@@ -89,6 +91,7 @@ export default function ExportDialog({
     }
     setFormat(nextFormat);
     setTargetPath("");
+    setOutputPath("");
     setStatus("idle");
     setProgress(0);
     setProgressMessage("选择格式与保存位置后开始导出");
@@ -97,15 +100,19 @@ export default function ExportDialog({
 
   const handleChoosePath = async () => {
     setStatus("choosing");
-    setError("");
     try {
       const result = await bridge.pickExportPath?.(format, documentTitle, loadRememberedExportDirectory());
       if (!result?.canceled && result?.path) {
         setTargetPath(result.path);
+        setOutputPath("");
+        setProgress(0);
+        setError("");
         rememberExportDirectory(result.directory);
         setProgressMessage(format === "pdf" ? "PDF 将保存到所选位置" : (format === "images" ? "分页图片将保存到所选文件夹" : "可编辑文档将保存到所选位置"));
+        setStatus("idle");
+      } else {
+        setStatus(status);
       }
-      setStatus("idle");
     } catch (chooseError) {
       setStatus("error");
       setError(chooseError?.message || "无法选择导出位置，请重试");
@@ -130,6 +137,7 @@ export default function ExportDialog({
         setProgressMessage("导出已取消");
         return;
       }
+      setOutputPath(result?.path || "");
       setProgress(100);
       setProgressMessage(format === "pdf" ? "PDF 导出完成" : (format === "images" ? `已导出 ${result?.count || 0} 张分页图片` : `${format.toUpperCase()} 导出完成`));
       setStatus("success");
@@ -137,6 +145,9 @@ export default function ExportDialog({
       setStatus("error");
       setError(exportError?.message || "导出失败，请检查保存位置后重试");
       setProgressMessage("导出未完成");
+    } finally {
+      // Desktop export destinations carry a single-use authorization.
+      setTargetPath("");
     }
   };
 
@@ -208,16 +219,16 @@ export default function ExportDialog({
                 id="export-target-path"
                 type="text"
                 readOnly
-                value={targetPath}
+                value={completed && outputPath ? outputPath : targetPath}
                 placeholder={format === "pdf" ? "请选择 PDF 文件的保存位置" : (format === "images" ? "请选择分页图片的保存文件夹" : "请选择可编辑文档的保存位置")}
-                title={targetPath}
+                title={completed && outputPath ? outputPath : targetPath}
               />
               <button type="button" onClick={handleChoosePath} disabled={busy}>
                 <FolderOpen size={16} strokeWidth={1.9} />
                 <span>选择位置</span>
               </button>
             </div>
-            <small>{format === "pdf" ? "文件扩展名会自动补全为 .pdf" : (format === "images" ? "图片将以“信笺名-01.png”的方式连续命名" : "文件扩展名会按所选格式自动补全")}；选择位置时会打开上次使用的导出目录</small>
+            <small>{format === "pdf" ? "文件扩展名会自动补全为 .pdf" : (format === "images" ? "每次导出会创建独立的子文件夹，图片按页连续编号" : "文件扩展名会按所选格式自动补全")}；选择位置时会打开上次使用的导出目录</small>
           </div>
 
           <div className={`export-progress ${status}`} aria-live="polite">

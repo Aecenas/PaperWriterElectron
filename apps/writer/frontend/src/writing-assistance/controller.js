@@ -4,6 +4,7 @@ import {
   changedRangesFromTransaction,
   issueIntersectsRanges,
   mapWritingIssue,
+  mergeChangedRanges,
   normalizeWritingAssistanceConfig,
   rangesForAffectedBlocks,
   scanWritingIssues,
@@ -29,6 +30,7 @@ export class WritingAssistanceSession {
     this.issues = [];
     this.ignored = new Set();
     this.pendingTimer = null;
+    this.pendingRanges = [];
     this.handleTransaction = this.handleTransaction.bind(this);
   }
 
@@ -41,11 +43,14 @@ export class WritingAssistanceSession {
     return this;
   }
 
+  cancelPendingScan() {
+    if (this.pendingTimer !== null) clearTimeout(this.pendingTimer);
+    this.pendingTimer = null;
+    this.pendingRanges = [];
+  }
+
   detach() {
-    if (this.pendingTimer) {
-      clearTimeout(this.pendingTimer);
-      this.pendingTimer = null;
-    }
+    this.cancelPendingScan();
     this.editor?.off?.("transaction", this.handleTransaction);
     this.editor = null;
     this.issues = [];
@@ -59,17 +64,13 @@ export class WritingAssistanceSession {
   }
 
   resetDocument() {
-    if (this.pendingTimer) {
-      clearTimeout(this.pendingTimer);
-      this.pendingTimer = null;
-    }
     this.issues = [];
     this.ignored.clear();
     return this.rescan();
   }
 
   handleTransaction({ transaction } = {}) {
-    if (!transaction?.docChanged) return;
+    if (!transaction?.docChanged || !this.config.enabled) return;
     const mappedIgnored = new Set();
     const mappedIssues = this.issues.map((issue) => {
       const mapped = mapWritingIssue(issue, transaction.mapping);
@@ -83,14 +84,23 @@ export class WritingAssistanceSession {
     const affectedRanges = rangesForAffectedBlocks(transaction.doc, changedRanges);
     this.issues = this.issues.filter((issue) => !issueIntersectsRanges(issue, affectedRanges));
 
-    if (this.pendingTimer) clearTimeout(this.pendingTimer);
+    // Earlier edits still need checking after a later edit restarts the timer.
+    const mapping = transaction.mapping;
+    const pending = this.pendingRanges.map(({ from, to }) => ({
+      from: mapping?.map?.(from, -1) ?? from,
+      to: mapping?.map?.(to, 1) ?? to,
+    }));
+    this.pendingRanges = mergeChangedRanges([...pending, ...affectedRanges]);
+    if (this.pendingTimer !== null) clearTimeout(this.pendingTimer);
     const scan = () => {
       this.pendingTimer = null;
+      const ranges = this.pendingRanges;
+      this.pendingRanges = [];
       if (!this.editor || this.editor.isDestroyed) return;
       const incremental = scanWritingIssues({
         doc: this.editor.state.doc,
         config: this.config,
-        ranges: affectedRanges,
+        ranges,
       });
       this.issues = [...this.issues, ...incremental].sort((left, right) => left.from - right.from);
       this.publish();
@@ -100,6 +110,7 @@ export class WritingAssistanceSession {
   }
 
   rescan() {
+    this.cancelPendingScan();
     if (!this.editor || this.editor.isDestroyed) {
       this.issues = [];
       this.publish();

@@ -58,8 +58,7 @@ function loadPreloadApi(source) {
 }
 
 test("opens documents with a disk revision and forwards the expected revision on save", async () => {
-  const [main, documentOpenIpc, documentSaveIpc] = await Promise.all([
-    sourceOf("main.cjs"),
+  const [documentOpenIpc, documentSaveIpc] = await Promise.all([
     sourceOf("document-open-ipc.cjs"),
     sourceOf("document-save-ipc.cjs"),
   ]);
@@ -285,7 +284,7 @@ test("main and preload expose fullscreen, workspace watch, research relink, and 
     /sourceSnapshot\s*=\s*[\s\S]*?await transaction\.loadPaperDocumentSnapshot\(targetPath\)/,
   );
   assert.match(identityHandler, /expectedRevision = sourceSnapshot\.diskRevision/);
-  assert.match(identityHandler, /documentId = randomUUID\(\)/);
+  assert.match(identityHandler, /normalizeDocumentId\(\s*rawDocument\?\.documentId/);
   assert.match(identityHandler, /derivedFrom:\s*previousId \|\| ""/);
   assert.match(
     identityHandler,

@@ -445,7 +445,82 @@ function createPersistenceHarness({
   };
 }
 
-test("save-during-edit writes the captured disk version then queues the newer live version to recovery", async () => {
+test("queued manual saves use the revision committed by the first save", async () => {
+  const firstWrite = deferred();
+  let currentDisk = diskRevision("a");
+  const harness = createPersistenceHarness({
+    async onSaveDocument(document, path, _saveAs, _paths, expected) {
+      await firstWrite.promise;
+      assert.deepEqual(expected, currentDisk);
+      currentDisk = diskRevision("b");
+      return { path, document, diskRevision: currentDisk };
+    },
+  });
+  const first = harness.controller.save(false);
+  const second = harness.controller.save(false);
+  firstWrite.resolve();
+  assert.deepEqual((await Promise.all([first, second])).map(({ status }) => status), ["saved", "saved"]);
+  assert.equal(harness.events.filter(([kind]) => kind === "save-document").length, 2);
+});
+
+test("background writeback waits for tab closing and permits only the owning history lease", async () => {
+  const dialogOpened = deferred();
+  const dialogDecision = deferred();
+  const harness = createPersistenceHarness({
+    confirmTabClose() {
+      dialogOpened.resolve();
+      return dialogDecision.promise;
+    },
+  });
+  const closing = harness.controller.closeTab("tab-a");
+  await dialogOpened.promise;
+  assert.deepEqual((await harness.controller.flushDirtyWorkspaceTabs()).writtenTabIds, []);
+  dialogDecision.resolve("cancel");
+  assert.equal((await closing).status, "canceled");
+
+  const first = await harness.controller.diskMutationBarrierPort.acquire(["tab-a"]);
+  const second = await harness.controller.diskMutationBarrierPort.acquire(["tab-a"]);
+  assert.deepEqual((await first.flushDirtyTabs()).writtenTabIds, []);
+  second.release();
+  assert.deepEqual((await harness.controller.flushDirtyWorkspaceTabs()).writtenTabIds, []);
+  assert.deepEqual((await first.flushDirtyTabs()).writtenTabIds, ["tab-a"]);
+  first.release();
+});
+
+test("reloading the disk version invalidates previously queued manual saves", async () => {
+  const harness = createPersistenceHarness({
+    onSaveDocument: async () => ({ conflict: true, actualRevision: diskRevision("b") }),
+    resolveSaveConflict: async () => "reload",
+  });
+  const saving = [harness.controller.save(false), harness.controller.save(false)];
+  assert.deepEqual((await Promise.all(saving)).map(({ status }) => status), ["reloaded", "superseded"]);
+  assert.equal(harness.events.filter(([kind]) => kind === "save-document").length, 1);
+  assert.equal(harness.read().documentState.document.title, "Disk");
+});
+
+test("closing an inactive tab preserves edits made while its recovery file is being removed", async () => {
+  const deleting = deferred();
+  const deletionStarted = deferred();
+  const harness = createPersistenceHarness({
+    activeTabId: "tab-b",
+    tabs: [createTestTab("tab-a", { recoveryPath: "recovery-a.letterpaper" }), createTestTab("tab-b")],
+    onDeleteTempDocument() {
+      deletionStarted.resolve();
+      return deleting.promise;
+    },
+  });
+  const closing = harness.controller.closeTab("tab-a");
+  await deletionStarted.promise;
+  const edited = createTestDocument("Newest draft");
+  harness.mutateTab("tab-b", { document: edited });
+  deleting.resolve();
+  assert.equal((await closing).status, "closed");
+  assert.equal(harness.read().documentState.tabs[0].document, edited);
+  assert.equal(harness.read().documentState.document, edited);
+  assert.equal(harness.events.some(([kind]) => kind === "apply"), false);
+});
+
+test("save-during-edit writes the captured disk version then writes the newer live version to recovery", async () => {
   const initialDiskRevision = diskRevision("a", 100);
   const committedDiskRevision = diskRevision("b", 200);
   const initialDocument = createTestDocument("Before save");
@@ -557,6 +632,20 @@ test("save conflict compare, reload, overwrite, and cancel preserve their distin
     );
   });
 
+  await t.test("failed comparison keeps the draft and reports the read error", async () => {
+    const harness = createPersistenceHarness({
+      onSaveDocument: async () => ({ conflict: true, conflictCopyPath: "copy" }),
+      resolveSaveConflict: async () => "compare",
+      onOpenDocumentPath: async () => ({ canceled: true, error: "文件已被移走" }),
+    });
+    assert.equal((await harness.controller.save(false)).status, "comparison-failed");
+    assert.equal(harness.kernel.dirtyPort.isDirty("tab-a"), true);
+    assert.equal(harness.events.some(([kind]) => kind === "comparison"), false);
+    assert.ok(harness.events.some(([kind, message, tone]) => (
+      kind === "status" && tone === "warning" && message.includes("文件已被移走")
+    )));
+  });
+
   await t.test("reload", async () => {
     const recoveryPath = "C:\\recovery\\tab-a.letterpaper";
     const harness = createPersistenceHarness({
@@ -577,9 +666,12 @@ test("save conflict compare, reload, overwrite, and cancel preserve their distin
         recoveryPath,
       })],
     });
+    harness.setTab("tab-a", { editorJson: { type: "doc" }, editorJsonBytes: 14 });
     const result = await harness.controller.save(false);
     const tab = harness.read().documentState.tabs[0];
     assert.equal(result.status, "reloaded");
+    assert.equal(tab.editorJson, null);
+    assert.equal(tab.editorJsonBytes, 0);
     assert.equal(tab.document.title, "Reloaded");
     assert.equal(tab.dirty, false);
     assert.equal(tab.externalChanged, false);
@@ -847,6 +939,32 @@ test("discard-close forgets named and unnamed recovery drafts while keeping save
   assert.equal(result.tabs[0].recoveryBaseRevision, null);
   assert.deepEqual(harness.events.filter(([kind]) => kind === "delete-temp").map(([, id]) => id).sort(), ["named-recovery", "unnamed-recovery"]);
   assert.equal(harness.events.some(([kind]) => kind === "save-document" || kind === "save-temp"), false);
+});
+
+test("discard stops if any document changes while recovery files are being removed", async () => {
+  const named = createTestTab("named", {
+    recoveryPath: "C:\\recovery\\named.letterpaper", recoveryId: "named-recovery", recoveryRevision: 1,
+  });
+  const harness = createPersistenceHarness({
+    tabs: [named, createTestTab("clean", { dirty: false }), createTestTab("locked", {
+      recoveryPath: "C:\\recovery\\locked.letterpaper", recoveryId: "locked", recoveryRevision: 1,
+    })],
+    confirmWindowClose: async () => "discard",
+    onDeleteTempDocument(id) {
+      if (id === "locked") throw new Error("locked");
+      harness.mutateTab("clean", { document: createTestDocument("New edits") });
+    },
+  });
+  assert.equal((await harness.controller.closeWindow()).status, "changed");
+  assert.equal(harness.read().closePending, false);
+  assert.equal(harness.events.some(([kind]) => kind === "close-ready"), false);
+  assert.equal(harness.events.filter(([kind]) => kind === "close-canceled").length, 1);
+  assert.equal(harness.read().documentState.tabs[1].document.title, "New edits");
+  assert.equal(harness.read().documentState.tabs[0].recoveryRevision, null);
+  assert.equal(harness.kernel.dirtyPort.readRecoveryRevision("named"), null);
+  assert.equal(harness.read().documentState.tabs[2].recoveryRevision, 1);
+  const saved = await harness.controller.runRecoveryAutosave();
+  assert.deepEqual(saved.updatedTabIds, ["named", "clean", "locked"]);
 });
 
 test("window close commits a returned disk revision but cancels when the live revision changes during save", async () => {

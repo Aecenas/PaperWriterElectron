@@ -201,7 +201,7 @@ function createAiConfigRuntime({
       throw new Error("请求参数必须是 Key-Value 对象");
     }
     const normalized = normalizeAiRequestParams(value);
-    let sourceJson = "";
+    let sourceJson;
     try {
       sourceJson = JSON.stringify(value);
     } catch {

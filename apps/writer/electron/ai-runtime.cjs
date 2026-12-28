@@ -422,8 +422,9 @@ function createAiRuntime({
     abortAll: () => {
       selectionGenerationRuntime.abortAll();
       generationRuntime.abortAll();
-      void helpAssistantRuntime.abortAll();
+      const pending = helpAssistantRuntime.abortAll();
       researchTranslationRuntime.abortAll();
+      return pending;
     },
     configFacade: configRuntime.facade,
     generationFacade,

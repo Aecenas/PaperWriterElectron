@@ -540,12 +540,8 @@ test("App keeps 4C hooks at their anchors and mode controllers cannot reach raw 
   const orderedMarkers = [
     "useAiConfigState();",
     "useAiModeState();",
-    "const aiSecondaryPaneLayoutRef = useRef(null);",
-    "const immersiveSecondaryPaneLayoutRef = useRef(null);",
-    "const previousImmersiveModeRef = useRef(false);",
     "const aiModeTriggerRef = useRef(null);",
     "useAiStreamRegistry();",
-    "const aiPreviousSidebarsRef = useRef(null);",
     "usePromiseDialogResolverRefs();",
     "useAiModeChooserActions({",
     "useAiConfigActions({",
@@ -553,7 +549,7 @@ test("App keeps 4C hooks at their anchors and mode controllers cannot reach raw 
     "useAiModeTransitionActions({",
     "useAiChatSelectionActions({",
     "useKnowledgeDocumentPort({",
-    "aiLayoutPort.transitionImmersiveLayout({",
+    "useImmersiveLifecycle({",
     "useAiRequestActions({",
     "const handleAiChatPresetSelect = useCallback",
     "useAiApplyPreviewActions({",
@@ -582,6 +578,7 @@ test("App keeps 4C hooks at their anchors and mode controllers cannot reach raw 
     selectionActionsSource,
     /workspaceGroupsRef|openTabsRef|documentStateRef|aiSecondaryPaneLayoutRef/,
   );
+  assert.doesNotMatch(appBody, /aiSecondaryPaneLayoutRef|aiPreviousSidebarsRef|immersiveSecondaryPaneLayoutRef|previousImmersiveModeRef/);
   assert.match(layoutPortSource, /snapshotLiveTabs\(\{ includeEditorJson: true \}\)/);
   assert.match(layoutPortSource, /commitWorkspaceGroups\(savedLayout\.workspaceGroups\)/);
   assert.match(layoutPortSource, /editorJson: primaryTab\.editorJson/);

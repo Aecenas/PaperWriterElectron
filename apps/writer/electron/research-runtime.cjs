@@ -144,9 +144,10 @@ function createResearchRuntime({
   }
 
   function shutdown() {
-    researchSearch?.shutdown();
+    const pending = researchSearch?.shutdown();
     researchLibrary?.closeWatcher();
     destroyWebViews();
+    return pending;
   }
 
   const webViewFacade = Object.freeze({

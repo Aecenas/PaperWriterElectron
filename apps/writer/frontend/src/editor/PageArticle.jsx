@@ -13,7 +13,7 @@ export function estimateAuthorWidth(author) {
   return `${Math.max(0.76, Math.min(12, width + 0.2))}em`;
 }
 
-export function PageArticle({ document, selectedTemplate, presentation = DEFAULT_TEMPLATE_PRESENTATION, paperStyle, children, className = "", showHeader = false, customHeaderLayout = false, readOnly = false, onTitleChange, onAuthorChange, onDateChange }) {
+export function PageArticle({ document, presentation = DEFAULT_TEMPLATE_PRESENTATION, paperStyle, children, className = "", showHeader = false, customHeaderLayout = false, readOnly = false, onTitleChange, onAuthorChange, onDateChange }) {
   const authorText = document.author?.trim() || "";
   const authorWidth = estimateAuthorWidth(authorText);
   const displayDate = document.displayDate || formatPaperDate(document.createdAt);

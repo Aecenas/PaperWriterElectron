@@ -54,7 +54,7 @@ test("exports freeze an explicit pane and use that pane for every output format"
   }]);
   assert.deepEqual(dialogStates, [true]);
 
-  const resolveExport = between("const resolveExportTarget = useCallback", "useEffect(() => {\n    const handleKeyDown");
+  const resolveExport = between("const resolveExportTarget = useCallback", "useWorkspaceShortcuts({");
   assert.match(resolveExport, /exportTarget\.pane === "right"/);
   assert.match(resolveExport, /getRightSplitSaveDocument\(\)/);
   assert.match(resolveExport, /canvas: rightCanvasRef\.current/);
@@ -71,6 +71,19 @@ test("exports freeze an explicit pane and use that pane for every output format"
   assert.match(cssSource, /\.desktop-shell\.print-mode\.export-main-pane \.right-split-pane/);
   assert.match(cssSource, /\.desktop-shell\.print-mode\.export-right-pane \.paper-workspace > \.canvas/);
   assert.match(cssSource, /\.desktop-shell\.print-mode\.export-right-pane \.right-split-pane/);
+});
+
+test("missing or failed editable export replies never report a successful write", async () => {
+  const statuses = [];
+  for (const reply of [undefined, { ok: false, message: "Write failed" }, {}]) {
+    const actions = createExportExecutionActions({
+      resolveExportTarget: () => ({ document: { title: "Draft", html: "<p>Body</p>" } }),
+      exportBridge: { exportEditable: async () => reply },
+      showStatus: (...status) => statuses.push(status),
+    });
+    await assert.rejects(actions.handleExportEditable("markdown", "draft.md"), /Write failed|导出/);
+  }
+  assert.deepEqual(statuses, []);
 });
 
 test("export executions retain live snapshots, render staging, and finally cleanup", async () => {
@@ -104,16 +117,16 @@ test("export executions retain live snapshots, render staging, and finally clean
     exportBridge: {
       exportPdf: async (...args) => {
         calls.push(["pdf", ...args]);
-        return { canceled: false };
+        return { canceled: false, path: args[1] };
       },
       exportPageImages: async (...args) => {
         calls.push(["images", ...args]);
-        return { canceled: false, count: 2 };
+        return { canceled: false, path: args[2], count: 2 };
       },
       exportEditable: async (document, ...args) => {
         editablePayloads.push([document, ...args]);
         calls.push(["editable", ...args]);
-        return { canceled: false, warnings: [] };
+        return { canceled: false, path: args[1], warnings: [] };
       },
     },
     prepareProfessionalDocxHtml: async (input) => {
@@ -248,7 +261,8 @@ test("read-only documents lock both editors, metadata and top-level mutation con
   assert.match(appSource, /editorLocked=\{activeWorkReadOnly \|\|/);
   assert.match(appSource, /documentReadOnly=\{!activeWorkEditor \|\| activeWorkReadOnly\}/);
   assert.match(topNavSource, /label="保存"[\s\S]*disabled=\{documentReadOnly\}/);
-  assert.match(appSource, /const updateRightSplitDocument = useCallback\(\(patch\) => \{\s*if \(rightSplitReadOnly\) return;/);
+  assert.match(appSource, /createMetadataActions\(editorSession, "main", activeTabReadOnly\)/);
+  assert.match(appSource, /createMetadataActions\(editorSession, "right", rightSplitReadOnly\)/);
   assert.match(topNavSource, /const aiModeTriggerDisabled = aiReadOnly && !aiMode/);
   assert.match(topNavSource, /disabled=\{aiModeTriggerDisabled\}/);
   assert.match(appSource, /aiReadOnly=\{activeTabReadOnly\}/);
@@ -267,11 +281,11 @@ test("read-only documents lock both editors, metadata and top-level mutation con
 
 test("focus selects the canvas pane and modal dialogs isolate background shortcuts", () => {
   assert.match(paperCanvasSource, /onFocusCapture=\{onActivate\}/);
-  assert.match(appSource, /onFocus: \(\) => setActivePane\("main"\)/);
-  assert.match(appSource, /onFocus: \(\) => setActivePane\("right"\)/);
+  assert.match(appSource, /onActivate=\{\(\) => setActivePane\("main"\)\}/);
+  assert.match(appSource, /onActivate=\{\(\) => setActivePane\("right"\)\}/);
 
   const shortcuts = between("const resolveExportTarget = useCallback", "useExportExecutionActions({");
-  assert.match(shortcuts, /if \(isGlobalShortcutBlocked\(event\)\) return;/);
+  assert.match(shortcuts, /useWorkspaceShortcuts\(\{/);
   assert.match(uiInteractionsSource, /export function isGlobalShortcutBlocked\(/);
   assert.match(uiInteractionsSource, /export function useModalFocusTrap\(/);
   assert.match(helpCenterSource, /useModalFocusTrap\(open, dialogRef, closeButtonRef, returnFocusRef\)/);

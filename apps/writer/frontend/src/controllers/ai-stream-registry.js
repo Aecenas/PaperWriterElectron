@@ -114,22 +114,6 @@ export function createAiStreamRegistry({
     return true;
   };
 
-  const retireStartFailure = (requestId) => {
-    const context = contexts.get(requestId);
-    if (!context) return false;
-    clearPendingFlush(context);
-    contexts.delete(requestId);
-    if (context.kind === "chat" && active.requestId === requestId) {
-      active = {
-        ...active,
-        assistantId: "",
-        kind: "",
-        requestId: "",
-      };
-    }
-    return true;
-  };
-
   const rekeyDocument = (fromKey, toKey) => {
     if (!fromKey || !toKey || fromKey === toKey) return false;
     contexts.forEach((context) => {
@@ -211,7 +195,6 @@ export function createAiStreamRegistry({
     rekeyDocument,
     resetChatContext,
     resolveChatContext,
-    retireStartFailure,
     setChatMessagesReader,
     startRequest,
   };

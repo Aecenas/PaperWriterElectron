@@ -1,15 +1,14 @@
-export const DOCUMENT_SCHEMA_VERSION = 3;
-export const DEFAULT_CITATION_STYLE = Object.freeze({
-  styleId: "gb-t-7714-2015-numeric",
-  locale: "zh-CN",
-});
+import {
+  DEFAULT_CITATION_STYLE, DOCUMENT_SCHEMA_VERSION, isDocumentId, normalizeDocumentId,
+  citationResearchIdentity, normalizeCslObject,
+} from "../../electron/document-values.mjs";
+
+export { DEFAULT_CITATION_STYLE, DOCUMENT_SCHEMA_VERSION, isDocumentId, normalizeDocumentId };
 export const MAX_CUSTOM_CSL_STYLE_BYTES = 512 * 1024;
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CITATION_TYPES = new Set(["book", "article", "web", "pdf", "report", "thesis", "other"]);
 const MAX_FOOTNOTES = 5_000;
 const MAX_CITATION_SOURCES = 5_000;
-const MAX_CSL_SERIALIZED_CHARS = 64 * 1024;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const CUSTOM_CITATION_STYLE_ID_PATTERN = /^custom-[0-9a-f]{24}$/;
 
@@ -17,14 +16,6 @@ function boundedText(value, maximum, { trim = true } = {}) {
   if (typeof value !== "string") return "";
   const clean = value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").slice(0, maximum);
   return trim ? clean.trim() : clean;
-}
-
-export function isDocumentId(value) {
-  return typeof value === "string" && UUID_PATTERN.test(value.trim());
-}
-
-export function normalizeDocumentId(value) {
-  return isDocumentId(value) ? value.trim().toLowerCase() : "";
 }
 
 function fallbackUuidV4(cryptoObject) {
@@ -137,25 +128,6 @@ function normalizeCitationKey(value) {
   return boundedText(value, 200).replace(/[^a-zA-Z0-9_.:+/-]/g, "-");
 }
 
-function normalizeCslValue(value, depth = 0) {
-  if (depth > 8) return undefined;
-  if (typeof value === "string") return boundedText(value, 20_000, { trim: false });
-  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
-  if (typeof value === "boolean" || value === null) return value;
-  if (Array.isArray(value)) {
-    return value.slice(0, 500).map((item) => normalizeCslValue(item, depth + 1)).filter((item) => item !== undefined);
-  }
-  if (!value || typeof value !== "object") return undefined;
-  const result = {};
-  for (const [key, item] of Object.entries(value).slice(0, 500)) {
-    const safeKey = boundedText(key, 100);
-    if (!safeKey || safeKey === "__proto__" || safeKey === "constructor" || safeKey === "prototype") continue;
-    const safeValue = normalizeCslValue(item, depth + 1);
-    if (safeValue !== undefined) result[safeKey] = safeValue;
-  }
-  return result;
-}
-
 export function normalizeCitationStyle(value) {
   const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
   const locale = boundedText(source.locale, 32);
@@ -209,24 +181,8 @@ export function normalizeCustomCitationStyle(value, expectedStyleId = "") {
   };
 }
 
-const LEGACY_RESEARCH_SOURCE_ID_PATTERN = /^[a-zA-Z0-9_-]{8,128}$/;
-
-/**
- * Portable citation snapshots may point at either the independent v0.9.6
- * research library (a UUID pair) or a legacy v0.9.5 workspace source (the
- * historical source id alone).  A library field always opts into the paired
- * format, so incomplete or malformed pairs cannot be reinterpreted as legacy
- * links by accident.
- */
 export function normalizeCitationResearchIdentity(source) {
-  const input = source && typeof source === "object" && !Array.isArray(source) ? source : {};
-  if (Object.prototype.hasOwnProperty.call(input, "researchLibraryId")) {
-    const researchLibraryId = normalizeDocumentId(input.researchLibraryId);
-    const researchSourceId = normalizeDocumentId(input.researchSourceId);
-    return researchLibraryId && researchSourceId ? { researchLibraryId, researchSourceId } : {};
-  }
-  const researchSourceId = boundedText(input.researchSourceId, 128);
-  return LEGACY_RESEARCH_SOURCE_ID_PATTERN.test(researchSourceId) ? { researchSourceId } : {};
+  return citationResearchIdentity(source, (value) => boundedText(value, 128));
 }
 
 export function normalizeCitationSources(sources, options = {}) {
@@ -246,9 +202,7 @@ export function normalizeCitationSources(sources, options = {}) {
     seen.add(id);
     const createdAt = normalizeTimestamp(source.createdAt, now);
     const type = CITATION_TYPES.has(source.type) ? source.type : "other";
-    let csl = normalizeCslValue(source.csl);
-    if (!csl || typeof csl !== "object" || Array.isArray(csl)) csl = {};
-    if (JSON.stringify(csl).length > MAX_CSL_SERIALIZED_CHARS) csl = {};
+    const csl = normalizeCslObject(source.csl, (key) => boundedText(key, 100));
     normalized.push({
       id,
       citationKey: normalizeCitationKey(source.citationKey || csl.id),

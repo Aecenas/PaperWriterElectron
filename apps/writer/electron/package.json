@@ -1,6 +1,6 @@
 {
   "name": "paperwriter-electron",
-  "version": "1.2.3",
+  "version": "1.2.5",
   "private": false,
   "license": "MIT",
   "main": "main.cjs",
@@ -24,7 +24,7 @@
     "@citation-js/plugin-bibtex": "^0.8.2",
     "@citation-js/plugin-csl": "^0.8.2",
     "@citation-js/plugin-ris": "^0.8.2",
-    "citeproc": "^2.4.63",
+    "@napi-rs/canvas": "0.1.100",
     "docx": "^9.7.1",
     "electron-updater": "^6.8.9",
     "iconv-lite": "^0.7.3",
@@ -39,6 +39,9 @@
   "overrides": {
     "mammoth": {
       "argparse": "^2.0.1"
+    },
+    "electron-updater": {
+      "semver": "7.8.6"
     }
   },
   "productName": "笺间",
@@ -68,6 +71,7 @@
     "files": [
       "package.json",
       "*.cjs",
+      "document-values.mjs",
       "!*.test.cjs",
       "!build-preload.cjs",
       "!check-cjs.cjs",

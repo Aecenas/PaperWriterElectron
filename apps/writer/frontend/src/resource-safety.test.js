@@ -46,7 +46,7 @@ test("keeps capability-scoped runtime blob URLs without persisting arbitrary blo
   );
   assert.equal(normalizeMediaSource(`blob:null/${TOKEN}`, "audio"), `blob:null/${TOKEN}`);
   assert.equal(normalizeImageSource("blob:https://attacker.example/not-an-object-token"), "");
-  assert.equal(normalizeImageSource(`blob:null/${TOKEN}\");background:red`), "");
+  assert.equal(normalizeImageSource(`blob:null/${TOKEN}");background:red`), "");
 });
 
 test("accepts only matching, valid base64 data resource types", () => {

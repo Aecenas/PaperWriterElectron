@@ -28,6 +28,20 @@ test("debug payloads redact paths, content, credentials, and URL details", () =>
   assert.equal(sanitized.circular.self, "[TRUNCATED]");
 });
 
+test("private containers and quoted paths stay redacted across both log boundaries", () => {
+  const safe = sanitizeDebugLogData({
+    authorization: { value: "private credential" },
+    payload: [{ note: "private text" }],
+    document: { title: "draft title" },
+    path: "C:\\My Files\\private.txt",
+    message: "ENOENT: open 'C:\\My Files\\private.txt' or '/Users/Me/private file.txt'",
+    ms: 52,
+  });
+  assert.doesNotMatch(JSON.stringify(safe), /private|draft title|Users|My Files/);
+  assert.equal(safe.ms, 52);
+  assert.deepEqual(sanitizeDebugLogData(safe), safe);
+});
+
 test("diagnostics registrar keeps the debug logging contract isolated", async () => {
   const handlers = new Map();
   const logs = [];

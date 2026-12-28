@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   AI_ELAPSED_INTERVAL_MS,
   AI_STREAM_FLUSH_INTERVAL_MS,
+  createAiRequestActions,
   createAiStreamEventHandlers,
   createAiStreamRegistry,
   subscribeAiStreamEvents,
@@ -215,47 +216,75 @@ test("chat terminals target the captured document and assistant without touching
   });
 });
 
-test("start-failure retirement preserves the existing optimize/chat difference and is identity-safe", () => {
-  const optimize = createAiStreamRegistry();
-  optimize.startRequest({
-    documentKey: "tab:optimize",
-    kind: "optimize",
-    requestId: "optimize-failure",
-    startedAt: 100,
+function requestActions(harness, generateAi) {
+  return createAiRequestActions({
+    ...harness,
+    aiBridge: { generateAi },
+    aiChatInput: "Question",
+    aiChatSelections: [],
+    aiHasUsableProvider: true,
+    effectiveAiConfig: { provider: "local", modelId: "offline" },
+    editor: { getJSON: () => ({
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Draft" }] }],
+    }) },
+    getActiveDocumentKey: () => "tab:old",
+    getActiveDocumentSnapshot: () => ({ document: { title: "Letter" } }),
+    requestIdFactory: () => "request",
+    showStatus: (...args) => harness.statuses.push(args),
   });
-  assert.equal(optimize.retireStartFailure("optimize-failure"), true);
-  assert.equal(optimize.hasContext("optimize-failure"), false);
-  assert.equal(optimize.getActiveId(), "optimize-failure");
-  assert.equal(optimize.hasActiveStartedAt(), true);
+}
 
-  const chat = createAiStreamRegistry();
-  chat.startRequest({
-    assistantId: "assistant-old",
-    documentKey: "tab:chat",
-    kind: "chat",
-    requestId: "chat-failure",
-    startedAt: 100,
-  });
-  assert.equal(chat.retireStartFailure("chat-failure"), true);
-  assert.equal(chat.getActiveId(), "");
-  assert.equal(chat.hasActiveStartedAt(), true);
+test("rejected starts retire both optimize and chat and allow retry", async () => {
+  for (const action of ["handleStartAiOptimize", "handleSendAiChat"]) {
+    const harness = createStateHarness();
+    const actions = requestActions(harness, async () => { throw new Error("offline"); });
+    await actions[action]();
+    const state = (action === "handleSendAiChat" ? harness.chatByKey : harness.optimizeByKey).get("tab:old");
+    assert.equal(state.status, "error");
+    assert.equal(state.error, "offline");
+    if (state.messages) assert.equal(state.messages.at(-1).status, "error");
+    assert.equal(harness.registry.hasContext("request"), false);
+    assert.equal(harness.registry.getActiveId(), "");
+    assert.equal(harness.registry.hasActiveStartedAt(), false);
+    assert.deepEqual(harness.statuses, [["offline", "warning"]]);
+    await requestActions(harness, async () => ({ ok: true }))[action]();
+    assert.equal(harness.registry.hasContext("request"), true);
+  }
+});
 
-  chat.startRequest({
-    assistantId: "assistant-late",
-    documentKey: "tab:old",
-    kind: "chat",
-    requestId: "late-failure",
-    startedAt: 200,
+test("a failed start follows Save As and leaves the other active request intact", async () => {
+  const harness = createStateHarness();
+  const actions = requestActions(harness, async () => {
+    harness.registry.rekeyDocument("tab:old", "tab:saved");
+    harness.registry.startRequest({
+      documentKey: "tab:new", kind: "optimize", requestId: "new-active", startedAt: 300,
+    });
+    return { ok: false, message: "start rejected" };
   });
-  chat.startRequest({
-    documentKey: "tab:new",
-    kind: "optimize",
-    requestId: "new-active",
-    startedAt: 300,
-  });
-  assert.equal(chat.retireStartFailure("late-failure"), true);
-  assert.equal(chat.getActiveId(), "new-active");
-  assert.equal(chat.hasContext("new-active"), true);
+  await actions.handleStartAiOptimize();
+  assert.equal(harness.optimizeByKey.get("tab:saved")?.error, "start rejected");
+  assert.equal(harness.registry.hasContext("request"), false);
+  assert.equal(harness.registry.getActiveId(), "new-active");
+  assert.equal(harness.registry.hasActiveStartedAt(), true);
+});
+
+test("a late negative start reply cannot overwrite a completed or canceled answer", async () => {
+  for (const aborted of [true, false]) {
+    const harness = createStateHarness();
+    const actions = requestActions(harness, async ({ requestId }) => {
+      harness.handlers.handleChunk({ requestId, delta: "Answer" });
+      if (aborted) harness.handlers.handleError({ requestId, aborted, message: "stopped" });
+      else harness.handlers.handleDone({ requestId });
+      return { ok: false, message: "late reply" };
+    });
+    await actions.handleSendAiChat();
+    const chat = harness.chatByKey.get("tab:old");
+    assert.equal(chat.status, "idle");
+    assert.equal(chat.messages.at(-1).status, aborted ? "stopped" : "done");
+    assert.equal(chat.messages.at(-1).content, "Answer");
+    assert.equal(harness.statuses.some(([message]) => message === "late reply"), false);
+  }
 });
 
 test("rekey reaches live contexts and cleanup unsubscribes listeners while retaining contexts", () => {
@@ -358,7 +387,6 @@ test("App composes opaque stream hooks at the original anchors without raw regis
   const appBody = appSource.slice(appSource.indexOf("export default function App()"));
   const orderedMarkers = [
     "useAiStreamRegistry();",
-    "const aiPreviousSidebarsRef = useRef",
     "usePromiseDialogResolverRefs();",
     "useAiStreamChatMessagesSlot(aiStreamRegistry);",
     "setEditorEditable(rightSplitEditor, !rightSplitReadOnly)",
@@ -387,7 +415,6 @@ test("App composes opaque stream hooks at the original anchors without raw regis
     requestActionsSource,
     /researchRoot|researchEntries|librarySources|activeLibraryItem|pendingCitationPage/,
   );
-  assert.equal((requestActionsSource.match(/registry\.retireStartFailure\(requestId\)/g) || []).length, 2);
   assert.match(requestActionsSource, /codexScope: \{ \.\.\.CODEX_DOCUMENT_ONLY_SCOPE \}/);
   assert.match(lifecycleSource, /registry\.finishContext\(payload\?\.requestId/);
 

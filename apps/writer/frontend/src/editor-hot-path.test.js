@@ -15,18 +15,6 @@ const aiStreamRegistrySource = fs.readFileSync(fileURLToPath(new URL("./controll
 const workspaceGroupsControllerSource = fs.readFileSync(fileURLToPath(new URL("./document-workspace/workspace-groups-controller.js", import.meta.url)), "utf8");
 const persistenceControllerSource = fs.readFileSync(fileURLToPath(new URL("./document-workspace/document-persistence-controller.js", import.meta.url)), "utf8");
 
-test("editor update handlers do not serialize or publish the complete document", () => {
-  const mainStart = source.indexOf("onUpdate: ({ transaction }) => {", source.indexOf("const mainEditorOptions"));
-  const mainEnd = source.indexOf("const rightEditorOptions", mainStart);
-  const rightStart = source.indexOf("onUpdate: ({ transaction }) => {", mainEnd);
-  const rightEnd = source.indexOf("const rightSplitTab", rightStart);
-  assert.ok(mainStart > 0 && mainEnd > mainStart && rightStart > mainEnd && rightEnd > rightStart);
-  for (const updateHandler of [source.slice(mainStart, mainEnd), source.slice(rightStart, rightEnd)]) {
-    assert.doesNotMatch(updateHandler, /getHTML|getJSON|setDocumentState|document:\s*\{/);
-    assert.match(updateHandler, /paperKnowledgeDerived/);
-  }
-});
-
 test("knowledge synchronization cannot re-enter through its own derived transactions", () => {
   const start = knowledgeLifecycleSource.indexOf("const synchronizer = createKnowledgeCitationSynchronizer(");
   const end = knowledgeLifecycleSource.indexOf('activeWorkEditor.on("update", handleUpdate)', start);
@@ -38,11 +26,10 @@ test("knowledge synchronization cannot re-enter through its own derived transact
   assert.match(knowledgeLifecycleSource, /requestedGeneration !== generation/);
 });
 
-test("document switches rebuild editor state so undo cannot cross tab boundaries", () => {
-  assert.match(source, /replaceEditorContentWithoutHistory\(editor,/);
-  assert.match(source, /createPaneEditorHydrator\(\{/);
-  assert.match(source, /replaceEditorContentWithoutHistory\(runtimeEditor, content\)/);
-  assert.doesNotMatch(source, /commands\.setContent\(/);
+test("the editor adapter always uses the history-isolating content replacement", () => {
+  const adapter = fs.readFileSync(new URL("./document-workspace/use-document-editors.js", import.meta.url), "utf8");
+  assert.match(adapter, /replaceContentWithoutHistory: [^\n]*replaceEditorContentWithoutHistory\(/);
+  assert.doesNotMatch(adapter + source, /commands\.setContent\(/);
 });
 
 test("autosave includes unnamed tabs and keeps recovery paths separate", () => {
@@ -120,23 +107,6 @@ test("closing a right-group document uses the lifecycle snapshot boundary", () =
   const closeEnd = persistenceControllerSource.indexOf("const closeWindow = async", closeStart);
   assert.match(persistenceControllerSource.slice(closeStart, closeEnd), /snapshotTabs\(\{ includeEditorJson: true \}\)/);
   assert.doesNotMatch(source, /className="right-split-close"/);
-});
-
-test("reopening a document secondary pane restores its selection and scroll snapshot", () => {
-  const applyStart = source.indexOf("if (!rightSplitEditor || !rightSplitTabId)");
-  const applyEnd = source.indexOf("currentPathRef.current = currentPath", applyStart);
-  const applySource = source.slice(applyStart, applyEnd);
-  assert.match(applySource, /rightPaneEditorHydrator\.hydrate\(\{/);
-  assert.match(applySource, /selectionState: splitTab\?\.selectionState/);
-  assert.match(applySource, /scrollState: splitTab\?\.scrollState/);
-  assert.match(applySource, /\}, \[rightSplitEditor, rightSplitTabId\]\);/);
-
-  const snapshotStart = source.indexOf("const snapshotLiveTabs");
-  const snapshotEnd = source.indexOf("const openSearch", snapshotStart);
-  const snapshotSource = source.slice(snapshotStart, snapshotEnd);
-  assert.match(snapshotSource, /captureDocumentWorkspaceSnapshot\(\{/);
-  assert.match(snapshotSource, /readSelectionState: \(\) => readEditorSelectionState\(rightSplitEditor\)/);
-  assert.match(snapshotSource, /readScrollState: \(\) => readCanvasScrollState\(rightCanvasRef\.current\)/);
 });
 
 test("comment overlays avoid empty-state transaction renders and coalesce layout work", () => {
@@ -226,13 +196,6 @@ test("successful saves commit clean state before best-effort recovery cleanup", 
 });
 
 test("multi-tab save boundaries use revisions captured with the document snapshots", () => {
-  const snapshotStart = source.indexOf("const snapshotLiveTabs");
-  const snapshotEnd = source.indexOf("const sessionPersistenceDescriptor", snapshotStart);
-  const snapshotSource = source.slice(snapshotStart, snapshotEnd);
-  assert.match(snapshotSource, /captureDocumentWorkspaceSnapshot\(\{/);
-  assert.match(snapshotSource, /revisionPort: documentRevisionPort/);
-  assert.doesNotMatch(snapshotSource, /snapshotTabsWithRevisions/);
-
   const closeStart = persistenceControllerSource.indexOf("const closeWindow = async");
   const autosaveStart = persistenceControllerSource.indexOf("const runRecoveryAutosave = async", closeStart);
   const closeSource = persistenceControllerSource.slice(closeStart, autosaveStart);

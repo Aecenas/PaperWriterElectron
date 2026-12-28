@@ -81,7 +81,7 @@ await mkdir(externalFolder, { recursive: true });
 for (const filePath of [currentDocument, externalDocument, legacyDocument, unauthorizedSibling]) {
   const fixture = new JSZip();
   fixture.file("document.json", JSON.stringify({
-    version: 2,
+    version: filePath === legacyDocument ? 1 : 2,
     title: path.basename(filePath, path.extname(filePath)),
     html: `<p>External open regression: ${path.basename(filePath)}</p>`,
   }));
@@ -153,6 +153,8 @@ try {
   assert.deepEqual(bridgeResult.fullscreen, { fullscreen: false });
   stage("checking cold-start file open, then restoring the current folder");
   await waitForActiveDocument(page, "当前信笺");
+  assert.equal(await page.locator(".group-tab:not(.add)").count(), 1);
+  assert.equal(await page.locator(".group-tab-dot").count(), 0);
   // Seed the next renderer before startup. The current renderer can still
   // flush its pending session snapshot while reload is being requested.
   await page.addInitScript(({ folderPath, documentPath }) => {
@@ -184,6 +186,60 @@ try {
   const grants = JSON.parse(await readFile(path.join(temporaryUserData, "filesystem-access.json"), "utf8"));
   assert.ok(grants.documents.includes(externalDocument));
   assert.ok(!grants.roots.includes(externalFolder));
+
+  stage("checking a corrupt archive and an external change through the real preload bridge");
+  const competingFile = path.join(currentFolder, "外部冲突.letterpaper");
+  const openCompeting = () => page.evaluate((file) => window.paperWriter.openDocumentPath(file), competingFile);
+  await writeFile(competingFile, Buffer.from("truncated"));
+  const rejected = await openCompeting();
+  assert.equal(rejected.canceled, true);
+  assert.match(rejected.error, /压缩包/);
+  const fixtureArchive = async (html) => {
+    const zip = new JSZip();
+    zip.file("document.json", JSON.stringify({
+      version: 3, documentId: "10000000-0000-4000-8000-000000000041", title: "外部冲突", html,
+    }));
+    return zip.generateAsync({ type: "nodebuffer" });
+  };
+  await writeFile(competingFile, await fixtureArchive("<p>原始正文</p>"));
+  const opened = await openCompeting();
+  assert.equal(opened.document.html, "<p>原始正文</p>");
+  assert.ok(opened.diskRevision.sha256);
+  const external = await fixtureArchive("<p>外部正文</p>");
+  await writeFile(competingFile, external);
+  const conflict = await page.evaluate((source) => window.paperWriter.saveDocument(
+    { ...source.document, html: "<p>本地草稿</p>" }, source.path, false, [], source.diskRevision,
+  ), opened);
+  assert.equal(conflict.conflict, true);
+  assert.deepEqual(await readFile(competingFile), external);
+  const copy = await JSZip.loadAsync(await readFile(conflict.conflictCopyPath), { checkCRC32: true });
+  assert.equal(JSON.parse(await copy.file("document.json").async("string")).html, "<p>本地草稿</p>");
+  assert.equal((await openCompeting()).document.html, "<p>外部正文</p>");
+  assert.equal(await page.locator(".group-tab:not(.add)").count(), tabCount);
+  assert.match(await page.locator(".canvas.active-pane .ProseMirror").innerText(), /未保存的修改/);
+
+  stage("checking a same-frame switch and save against both files on disk");
+  const currentBytes = await readFile(currentDocument);
+  await page.getByRole("tab", { name: /当前信笺/ }).click();
+  await waitForActiveDocument(page, "当前信笺");
+  await page.getByRole("tab", { name: /大A本轮牛市复盘/ }).evaluate(async (tab) => {
+    tab.click();
+    await Promise.resolve();
+    document.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "s", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true,
+    }));
+  });
+  await waitForActiveDocument(page, "大A本轮牛市复盘");
+  await page.locator(".group-tab-dot").waitFor({ state: "detached", timeout: 15_000 });
+  const archive = await JSZip.loadAsync(await readFile(externalDocument));
+  const persisted = JSON.parse(await archive.file("document.json").async("string"));
+  assert.match(persisted.html, /大A本轮牛市复盘 未保存的修改/);
+  assert.doesNotMatch(persisted.html, /当前信笺/);
+  assert.deepEqual(await readFile(currentDocument), currentBytes);
+
+  // Keep a disposable dirty tab for the explicit close handshake below.
+  await page.locator(".canvas.active-pane .ProseMirror").fill("关窗前的临时修改");
+  await page.locator(".group-tab.active .group-tab-dot").waitFor();
 
   stage("checking half-screen minimum size and sidebar toggle");
   const geometry = await electronApp.evaluate(({ BrowserWindow, screen }) => {
@@ -217,9 +273,7 @@ try {
   await page.evaluate(() => {
     window.paperWriter.onCloseRequest(async (payload) => {
       await window.__paperWriterSmokeCloseRequested();
-      // Complete the native request/ready round trip explicitly. The default
-      // untitled document may legitimately require a user decision, which a
-      // non-interactive CI smoke must not guess on the user's behalf.
+      // Complete the native request/ready round trip explicitly.
       await window.paperWriter.closeReady({
         ...payload,
         smoke: true,
@@ -272,8 +326,24 @@ try {
     const saved = JSON.parse(localStorage.getItem("paperwriter.sessionState") || "{}");
     return saved.activePath === expected && saved.tabs?.some((tab) => tab.path === expected);
   }, legacyDocument);
+  stage("checking a v1 archive backup, identity persistence and reopen");
+  const originalLegacy = await readFile(legacyDocument);
+  const migrate = () => restoredPage.evaluate(
+    (filePath) => window.paperWriter.regenerateDocumentIdentity(filePath), legacyDocument,
+  );
+  const migrated = await migrate();
+  assert.equal(migrated.changed, true);
+  assert.ok(migrated.documentId);
+  assert.deepEqual(await readFile(migrated.migrationBackupPath), originalLegacy);
   await restoredPage.reload();
   await waitForActiveDocument(restoredPage, "旧版 信笺");
+  const reopened = await migrate();
+  assert.equal(reopened.changed, false);
+  assert.equal(reopened.documentId, migrated.documentId);
+  const migratedZip = await JSZip.loadAsync(await readFile(legacyDocument));
+  const stored = JSON.parse(await migratedZip.file("document.json").async("string"));
+  assert.equal(stored.documentId, migrated.documentId);
+  assert.match(stored.html, /旧版 信笺/);
   await electronApp.evaluate(({ app }) => app.exit(0)).catch((error) => {
     if (!/closed|destroyed/i.test(String(error?.message || error))) throw error;
   });

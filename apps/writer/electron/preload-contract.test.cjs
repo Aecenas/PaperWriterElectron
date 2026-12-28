@@ -560,6 +560,36 @@ test("sandbox preload bundle is current with every domain source included", () =
   );
 });
 
+test("every preload invocation has exactly one main handler, and every handler is reachable", () => {
+  const registered = new Set();
+  const ipcMain = {
+    handle(channel, handler) {
+      assert.equal(typeof handler, "function", channel);
+      assert.ok(!registered.has(channel), "duplicate IPC channel " + channel);
+      registered.add(channel);
+    },
+  };
+  // Registrars capture service references. Never run a handler or start Electron here.
+  const unavailable = new Proxy(() => assert.fail("service called during registration"), {
+    get: () => unavailable,
+  });
+  const dependencies = new Proxy({ ipcMain }, { get: (target, key) => target[key] ?? unavailable });
+  const mainSource = fs.readFileSync(path.join(__dirname, "main.cjs"), "utf8");
+  for (const file of fs.readdirSync(__dirname)) {
+    if (!file.endsWith("-ipc.cjs") && file !== "external-document-open.cjs") continue;
+    const api = require("./" + file);
+    const registrars = Object.keys(api).filter((name) => /^register.*IpcHandlers$/.test(name));
+    assert.ok(registrars.length > 0, file);
+    for (const name of registrars) {
+      assert.ok(mainSource.includes(name + "("), name + " must be wired in main");
+      api[name](dependencies);
+    }
+  }
+  // The two existing external research open methods intentionally share one channel.
+  const expected = new Set(INVOKE_CONTRACTS.map(([, , [channel]]) => channel));
+  assert.deepEqual(registered, expected);
+});
+
 test("every preload command preserves its IPC channel and argument shape", async () => {
   const preload = loadPreloadApi();
   assert.equal(INVOKE_CONTRACTS.length, EXPECTED_API_KEYS.length - EVENT_CONTRACTS.length - 1);

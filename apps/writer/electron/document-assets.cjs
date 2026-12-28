@@ -1,4 +1,5 @@
 const fs = require("node:fs/promises");
+const { copyToTemporaryFile, discardPartialFile } = require("./temporary-files.cjs");
 const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 
@@ -81,7 +82,7 @@ function inspectImageBuffer(buffer, expectedExtension = "") {
   const bytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || []);
   const extension = String(expectedExtension || "").replace(/^\./, "").toLowerCase();
   let type = "";
-  let dimensions = null;
+  let dimensions;
   if (
     bytes.length >= 24
     && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
@@ -406,8 +407,9 @@ function createStagedAssetStore({
     if (path.dirname(stagedPath) !== sessionDir || path.dirname(tempPath) !== sessionDir) {
       throw new Error("无效的图片暂存路径");
     }
+    await copyToTemporaryFile(fsApi, absoluteSource, tempPath);
+    let renamed = false;
     try {
-      await fsApi.copyFile(absoluteSource, tempPath);
       const copiedStat = await fsApi.stat(tempPath);
       if (
         !copiedStat.isFile()
@@ -431,6 +433,7 @@ function createStagedAssetStore({
       }
       const sha256 = await hashFile(tempPath);
       await fsApi.rename(tempPath, stagedPath);
+      renamed = true;
       const record = {
         kind: "staged",
         token,
@@ -445,11 +448,8 @@ function createStagedAssetStore({
       await touch();
       return { ...record, src: stagedAssetUrl(token) };
     } catch (error) {
-      registry.delete(token);
-      const removeFailedOutput = async (filePath) => {
-        try { await fsApi.rm(filePath, { force: true }); } catch { /* Preserve the staging error. */ }
-      };
-      await Promise.all([removeFailedOutput(tempPath), removeFailedOutput(stagedPath)]);
+      if (renamed) registry.delete(token);
+      await discardPartialFile(fsApi, renamed ? stagedPath : tempPath);
       throw error;
     }
   };

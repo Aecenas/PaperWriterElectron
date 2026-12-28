@@ -33,7 +33,7 @@ const JSON_TEXT_BLOCK_TYPES = new Set([
   "textBlock",
 ]);
 
-const URL_PATTERN = /(?:https?:\/\/|mailto:|www\.)[^\s<>{}\[\]"']+/giu;
+const URL_PATTERN = /(?:https?:\/\/|mailto:|www\.)[^\s<>{}[\]"']+/giu;
 
 const ZH_CN_COMMON_TYPO_PAIRS = Object.freeze([
   ["什莫", "什么"],
@@ -330,23 +330,42 @@ function collectJsonBlocks(node, position, path, blocks, isRoot = false) {
   });
 }
 
-export function collectCheckableTextBlocks(doc) {
+function collectBlocks(doc, ranges, includeText) {
   if (!doc) return [];
   const blocks = [];
-  if (typeof doc.descendants === "function") {
-    doc.descendants((node, position, _parent, index) => {
-      const type = nodeTypeName(node);
-      if (EXCLUDED_BLOCK_TYPES.has(type)) return false;
-      if (node.isTextblock) {
-        blocks.push(pmTextBlock(node, position, index));
-        return false;
-      }
-      return true;
-    });
-    return blocks;
+  if (typeof doc.descendants !== "function") {
+    collectJsonBlocks(doc, 0, [], blocks, true);
+    const matches = blocks.filter((block) => blockIntersectsRanges(block, ranges));
+    return includeText ? matches : matches.map(({ from, to }) => ({ from, to }));
   }
-  collectJsonBlocks(doc, 0, [], blocks, true);
+
+  let lastPosition = -1;
+  const visit = (node, position, _parent, index) => {
+    if (EXCLUDED_BLOCK_TYPES.has(nodeTypeName(node))) return false;
+    if (!node.isTextblock) return true;
+    const from = position + 1;
+    const bounds = { from, to: from + Number(node.content?.size || 0) };
+    if (position !== lastPosition && blockIntersectsRanges(bounds, ranges)) {
+      blocks.push(includeText ? pmTextBlock(node, position, index) : bounds);
+      lastPosition = position;
+    }
+    return false;
+  };
+  if (ranges?.length && typeof doc.nodesBetween === "function") {
+    // Include the boundaries of empty paragraphs and cursor-only changes.
+    for (const { from, to } of mergeChangedRanges(ranges)) {
+      const end = Math.min(doc.content.size, to + 1);
+      const start = Math.max(0, from - 1);
+      if (start < end) doc.nodesBetween(start, end, visit);
+    }
+  } else {
+    doc.descendants(visit);
+  }
   return blocks;
+}
+
+export function collectCheckableTextBlocks(doc, ranges = null) {
+  return collectBlocks(doc, ranges, true);
 }
 
 function isWordCharacter(value) {
@@ -424,8 +443,7 @@ export function scanWritingIssues({
   if (!rules.length) return [];
   const whitelist = new Set(normalizedConfig.customWords.map((word) => word.toLocaleLowerCase()));
   const issues = [];
-  for (const block of collectCheckableTextBlocks(doc)) {
-    if (!blockIntersectsRanges(block, ranges)) continue;
+  for (const block of collectCheckableTextBlocks(doc, ranges)) {
     for (const rule of rules) {
       const matches = matchRuleInBlock(block, rule);
       if (rule.kind === "spelling") {
@@ -435,12 +453,13 @@ export function scanWritingIssues({
       }
     }
   }
-  const uniqueIssues = issues.filter((issue, index, values) => values.findIndex((candidate) => (
-    candidate.from === issue.from
-    && candidate.to === issue.to
-    && candidate.actual === issue.actual
-    && candidate.preferred === issue.preferred
-  )) === index);
+  const seen = new Set();
+  const uniqueIssues = issues.filter((issue) => {
+    const key = JSON.stringify([issue.from, issue.to, issue.actual, issue.preferred]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   return uniqueIssues.sort((left, right) => (
     left.from - right.from
     || left.to - right.to
@@ -469,11 +488,22 @@ export function changedRangesFromTransaction(transaction) {
   if (!transaction?.docChanged) return [];
   const ranges = [];
   const maps = transaction.mapping?.maps || [];
-  for (const stepMap of maps) {
+  for (const [index, stepMap] of maps.entries()) {
     if (typeof stepMap?.forEach !== "function") continue;
-    stepMap.forEach((_oldFrom, _oldTo, newFrom, newTo) => {
-      ranges.push({ from: Math.max(0, newFrom - 1), to: newTo + 1 });
-    });
+    const later = index + 1 < maps.length ? transaction.mapping.slice?.(index + 1) : null;
+    const add = (newFrom, newTo) => {
+      const from = later ? later.map(newFrom, -1) : newFrom;
+      const to = later ? later.map(newTo, 1) : newTo;
+      ranges.push({ from: Math.max(0, from - 1), to: to + 1 });
+    };
+    const count = ranges.length;
+    stepMap.forEach((_oldFrom, _oldTo, newFrom, newTo) => add(newFrom, newTo));
+    // Marks (including links) can change eligibility without moving text.
+    if (ranges.length === count) {
+      const step = transaction.steps?.[index];
+      if (Number.isInteger(step?.from) && Number.isInteger(step?.to)) add(step.from, step.to);
+      else return [{ from: 0, to: Number(transaction.doc?.content?.size || 0) + 2 }];
+    }
   }
   if (!ranges.length) {
     const size = Number(transaction.doc?.content?.size || 0);
@@ -483,9 +513,7 @@ export function changedRangesFromTransaction(transaction) {
 }
 
 export function rangesForAffectedBlocks(doc, ranges) {
-  const affected = collectCheckableTextBlocks(doc)
-    .filter((block) => blockIntersectsRanges(block, ranges))
-    .map((block) => ({ from: block.from, to: block.to }));
+  const affected = collectBlocks(doc, ranges, false);
   return mergeChangedRanges(affected.length ? affected : ranges);
 }
 

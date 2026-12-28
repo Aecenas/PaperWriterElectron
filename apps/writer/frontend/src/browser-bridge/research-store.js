@@ -327,7 +327,7 @@ function normalizeBrowserLibrarySource(input = {}, {
   const rawUrl = type === "web" ? String(raw.url ?? previous?.url ?? "").trim().slice(0, 4096) : "";
   const url = rawUrl ? normalizeBrowserExternalUrl(rawUrl) : "";
   if (type === "web") {
-    let parsed = null;
+    let parsed;
     try { parsed = url ? new URL(url) : null; } catch { parsed = null; }
     if (!parsed || !["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) {
       throw new Error("资料网址仅支持不含账号信息的 HTTP 或 HTTPS 地址");

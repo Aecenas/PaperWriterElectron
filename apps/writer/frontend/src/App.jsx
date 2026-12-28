@@ -1,6 +1,5 @@
 import { setEditorEditable } from "./editor-view-scheduler.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useEditor } from "@tiptap/react";
 import {
   FilePlus,
   FileText,
@@ -24,32 +23,11 @@ import ReleaseNotesDialog from "./ReleaseNotesDialog.jsx";
 import { ExportDialog } from "./export/index.js";
 import { AiSettingsDialog } from "./ai-settings/index.js";
 import { AiCompositionWorkspace } from "./ai-composition/index.js";
-import {
-  DocumentHistoryDialog,
-  prepareDocumentHistoryOperation,
-} from "./history/index.js";
+import { DocumentHistoryDialog } from "./history/index.js";
 import { ProfileMigrationPanel } from "./settings/ProfileMigrationPanel.jsx";
-import DocumentContextMenu, { positionDocumentContextMenu } from "./DocumentContextMenu.jsx";
-import {
-  PAPER_BOOKMARK_ACTIVATE_EVENT,
-  PAPER_MATH_EDIT_REQUEST_EVENT,
-  PAPER_MERMAID_EDIT_REQUEST_EVENT,
-  MathInsertDialog,
-  MermaidInsertDialog,
-  applyMermaidDraft,
-  insertBookmark,
-  insertCodeBlock,
-  insertMathDraft,
-  removeBookmark,
-  updateBookmark,
-  updateMathDraftAt,
-  updateMermaidDraftAt,
-} from "./professional-content/index.js";
-import {
-  EmojiPicker,
-  captureEmojiInsertionContext,
-  insertEmojiFromContext,
-} from "./emoji/index.js";
+import DocumentContextMenu from "./DocumentContextMenu.jsx";
+import { MathInsertDialog, MermaidInsertDialog } from "./professional-content/index.js";
+import { EmojiPicker } from "./emoji/index.js";
 import {
   DEFAULT_WRITING_ASSISTANCE_CONFIG,
   WritingAssistanceSettings,
@@ -66,7 +44,6 @@ import {
   collaborationBlocksToReviewText,
   collaborationBlocksToSafeHtml,
   createCollaborationEditorOperation,
-  createEmptyAiState,
   normalizeAiState,
   parseCollaborationReviewText,
 } from "./ai/index.js";
@@ -172,6 +149,11 @@ import {
   useWorkspaceCitationLibraryLifecycle,
   useWorkspaceRelationshipActions,
 } from "./controllers/index.js";
+import { useEditorElements } from "./controllers/editor-elements.js";
+import { useEditorLinkActions } from "./controllers/editor-links.js";
+import { useEditorMediaActions } from "./controllers/editor-media.js";
+import { useDocumentHistory, useDocumentMenu } from "./controllers/document-overlays.js";
+import { useImmersiveLifecycle, useWorkspaceShortcuts } from "./controllers/workspace-shortcuts.js";
 import { useAiDocumentPort } from "./document-workspace/ai-document-port.js";
 import { useAiLayoutPort } from "./document-workspace/ai-layout-port.js";
 import { useKnowledgeDocumentPort } from "./document-workspace/knowledge-document-port.js";
@@ -179,9 +161,7 @@ import {
   CommentPanel,
   PaperCanvas,
   commentAnchorTrackAvailable,
-  createPaperEditorExtensions,
   getDocumentComments,
-  getEditorLinkContext,
   setDocumentCommentVisibility,
   syncAiChatSelectionDecorations,
   syncAiCollaborationReviewDecorations,
@@ -194,14 +174,7 @@ import {
 import { CURRENT_RELEASE_VERSION } from "./release-notes.js";
 import { applyDocumentTextReplacements, moveActiveDocumentSearchMatch, searchDocumentText } from "./document-search.js";
 import { renderDocumentSearchState, scheduleDocumentSearchState } from "./document-search-extension.js";
-import {
-  createDerivedDocumentIdentity,
-  createDocumentId,
-  mergePersistedDocumentIdentity,
-} from "./document-schema-v2.js";
-import {
-  stripDerivedKnowledgeDataFromHtml,
-} from "./knowledge-extensions.js";
+import { mergePersistedDocumentIdentity } from "./document-schema-v2.js";
 import { createDocumentCommentId, normalizeDocumentComments } from "./editor-comments.js";
 import ResearchSidebar from "./ResearchSidebar.jsx";
 import SecondaryResearchPane from "./SecondaryResearchPane.jsx";
@@ -219,42 +192,17 @@ import {
   getActiveWorkspaceView,
   normalizeWorkspaceSplitRatio,
 } from "./workspace-groups.js";
-import {
-  readEditorSelectionState,
-  replaceEditorContentWithoutHistory,
-  restoreEditorSelectionWithoutHistory,
-  sameDocumentPath,
-} from "./editor-lifecycle.js";
-import {
-  AUDIO_MAX_BYTES,
-  DOCUMENT_TITLE_MAX_CHARS,
-  VIDEO_MAX_BYTES,
-  normalizeImageText,
-  normalizeMediaFileName,
-  normalizeMediaMime,
-} from "./content-limits.js";
-import {
-  normalizeImageSource,
-  normalizeMediaSource,
-} from "./resource-safety.js";
+import { sameDocumentPath } from "./editor-lifecycle.js";
 import { createLatestRequestController } from "./latest-request-controller.js";
 import { deriveTabPersistenceState } from "./tab-persistence-state.js";
 import {
   getLastStorageIssue,
-  safeStorageGetItem,
   safeStorageSetItem,
   subscribeStorageIssues,
 } from "./safe-storage.js";
-import {
-  isGlobalShortcutBlocked,
-  useModalFocusTrap,
-} from "./ui-interactions.js";
-import { readCanvasScrollState, restoreCanvasScrollState } from "./document-workspace/canvas-state.js";
-import {
-  captureDocumentWorkspaceSnapshot,
-  createPaneEditorHydrator,
-  serializePaneDocument,
-} from "./document-workspace/editor-runtime.js";
+import { useModalFocusTrap } from "./ui-interactions.js";
+import { createMetadataActions } from "./document-workspace/editor-session.js";
+import { useDocumentEditors, useEditTarget } from "./document-workspace/use-document-editors.js";
 import {
   PAGE_VIEW_MODES,
   PAGE_ZOOM_MODES,
@@ -284,15 +232,13 @@ import {
   createBlankDocument,
   createDocumentTab,
   documentRuntimeKey,
-  estimateSerializedBytes,
-  inferTitle,
-  normalizeDocument,
   paperCanvasViewModel,
   summarizeDocumentCache,
   summarizeSessionTabs,
-  workspaceDocumentView,
 } from "./document-workspace/model.js";
 
+
+const EMPTY_DOCUMENT_SEARCH = searchDocumentText({ type: "doc", content: [] }, "");
 
 export default function App() {
   const {
@@ -327,8 +273,6 @@ export default function App() {
     sessionStatePort,
     setActivePane,
     setActiveTabId,
-    setCurrentPath,
-    setDirty,
     setDocumentPaneRatio,
     setDocumentState,
     setOpenTabs,
@@ -359,7 +303,7 @@ export default function App() {
   const [workspaceSearchQuery, setWorkspaceSearchQuery] = useState("");
   const [documentReplaceVisible, setDocumentReplaceVisible] = useState(false);
   const [documentReplaceValue, setDocumentReplaceValue] = useState("");
-  const [documentSearchState, setDocumentSearchState] = useState(() => searchDocumentText({ type: "doc", content: [] }, ""));
+  const [documentSearchState, setDocumentSearchState] = useState(EMPTY_DOCUMENT_SEARCH);
   const [workspaceSearchState, setWorkspaceSearchState] = useState({ loading: false, results: [], error: "", requestId: "" });
   const [pendingResearchDocumentSearch, setPendingResearchDocumentSearch] = useState(null);
   const [workSurfaceWidth, setWorkSurfaceWidth] = useState(0);
@@ -376,7 +320,6 @@ export default function App() {
     researchCurrentRelativePathRef,
     researchEntries,
     researchExpandedFolders,
-    researchExpandedFoldersRef,
     researchItemsByViewId,
     researchItemsByViewIdRef,
     researchRoot,
@@ -385,8 +328,6 @@ export default function App() {
     researchTreeLoading,
     setActiveLibraryItem,
     setActiveResearchError,
-    setActiveResearchLoading,
-    setLibrarySources,
     setResearchItemsByViewId,
     setResearchTreeError,
     webScopeKey,
@@ -413,7 +354,6 @@ export default function App() {
     footnoteDialog,
     internalLinkPicker,
     knowledgeReferencePopover,
-    pendingCitationPage,
     publicCitationLibraryLoading,
     publicCitationSources,
     setCitationLibraryLoading,
@@ -449,19 +389,7 @@ export default function App() {
     aiInitialTaskId: "",
   });
   const [compositionWorkspaceOpen, setCompositionWorkspaceOpen] = useState(false);
-  const [historyDialog, setHistoryDialog] = useState({ open: false, tabId: "" });
   const [documentContextMenu, setDocumentContextMenu] = useState(null);
-  const [emojiPicker, setEmojiPicker] = useState({ open: false, context: null });
-  const [professionalUi, setProfessionalUi] = useState({
-    kind: "",
-    editor: null,
-    tabId: "",
-    documentId: "",
-    revision: "",
-    selection: null,
-    initialValue: null,
-    updatePosition: null,
-  });
   const [writingAssistanceConfig, setWritingAssistanceConfig] = useState(
     DEFAULT_WRITING_ASSISTANCE_CONFIG,
   );
@@ -504,7 +432,6 @@ export default function App() {
   } = usePromiseDialogState();
   const [webSourceDialog, setWebSourceDialog] = useState({ open: false, source: null, folderId: "", scopeKey: "global" });
   const [webCopyDialog, setWebCopyDialog] = useState({ open: false });
-  const [linkDialog, setLinkDialog] = useState(null);
   const [commentPanel, setCommentPanel] = useState(null);
   const [updateState, setUpdateState] = useUpdateState();
   const appVersion = updateState?.version || CURRENT_RELEASE_VERSION;
@@ -543,10 +470,7 @@ export default function App() {
     writingWorkspaceRoot,
   });
   useResearchWebScopePreferenceLifecycle(webWorkspaceMode);
-  const applyingRef = useRef(false);
   const aiApplyInFlightRef = useRef(false);
-  const readyRef = useRef(false);
-  const editorSelectionRef = useRef(null);
   const { updateFlowRef, updateResultResetTimerRef } = useUpdateFlowRefs();
   const documentSessionControllerRef = useRef(null);
   const documentPersistenceControllerRef = useRef(null);
@@ -565,17 +489,15 @@ export default function App() {
   const [writingAssistanceSessions] = useState(() => ({
     main: createWritingAssistanceSession({
       editorId: "main",
-      onIssuesChange: (issues) => setWritingIssuesByEditor((current) => ({
-        ...current,
-        main: issues,
-      })),
+      onIssuesChange: (issues) => setWritingIssuesByEditor((current) => (
+        issues.length || current.main.length ? { ...current, main: issues } : current
+      )),
     }),
     right: createWritingAssistanceSession({
       editorId: "right",
-      onIssuesChange: (issues) => setWritingIssuesByEditor((current) => ({
-        ...current,
-        right: issues,
-      })),
+      onIssuesChange: (issues) => setWritingIssuesByEditor((current) => (
+        issues.length || current.right.length ? { ...current, right: issues } : current
+      )),
     }),
   }));
   const documentRuntimeKernel = useDocumentRuntimeKernel({
@@ -588,8 +510,6 @@ export default function App() {
     tabRuntimePort: documentTabRuntimePort,
   } = documentRuntimeKernel;
   const updateAutoCheckedRef = useUpdateAutoCheckRef();
-  const getSaveDocumentRef = useRef(null);
-  const getRightSplitSaveDocumentRef = useRef(null);
   const folderStateRef = useRef(folderState);
   const folderPathRef = useRef(folderState.path);
   const expandedFoldersRef = useRef(expandedFolders);
@@ -622,48 +542,6 @@ export default function App() {
     ),
   }), []);
   const researchRequestControllerRefs = useResearchRequestControllerRefs();
-  const applyDocumentRunRef = useRef(0);
-  const rightSplitSelectionRef = useRef(null);
-  const rightSplitEditorRuntimeRef = useRef(null);
-  const rightPaneEditorHydrator = useMemo(() => createPaneEditorHydrator({
-    normalizeComments: normalizeDocumentComments,
-    pane: {
-      replaceContentWithoutHistory(content) {
-        const runtimeEditor = rightSplitEditorRuntimeRef.current;
-        if (runtimeEditor) {
-          replaceEditorContentWithoutHistory(runtimeEditor, content);
-        }
-      },
-      restoreSelectionWithoutHistory(selectionState) {
-        const runtimeEditor = rightSplitEditorRuntimeRef.current;
-        if (runtimeEditor) {
-          restoreEditorSelectionWithoutHistory(runtimeEditor, selectionState);
-        }
-      },
-      captureSelectionState() {
-        const runtimeEditor = rightSplitEditorRuntimeRef.current;
-        if (runtimeEditor) {
-          rightSplitSelectionRef.current = readEditorSelectionState(runtimeEditor);
-        }
-      },
-      syncComments(comments) {
-        const runtimeEditor = rightSplitEditorRuntimeRef.current;
-        if (runtimeEditor) {
-          syncDocumentCommentDecorations(runtimeEditor, comments);
-        }
-      },
-      restoreScrollState(scrollState) {
-        restoreCanvasScrollState(rightCanvasRef.current, scrollState);
-      },
-    },
-    scheduler: {
-      requestFrame: (callback) => window.requestAnimationFrame(callback),
-      defer: (callback) => window.setTimeout(callback, 0),
-    },
-  }), []);
-  const aiSecondaryPaneLayoutRef = useRef(null);
-  const immersiveSecondaryPaneLayoutRef = useRef(null);
-  const previousImmersiveModeRef = useRef(false);
   const aiModeTriggerRef = useRef(null);
   const settingsTriggerRef = useRef(null);
   const helpTriggerRef = useRef(null);
@@ -676,7 +554,6 @@ export default function App() {
   const writingSettingsInitialFocusRef = useRef(null);
   const writingSettingsCloseRef = useRef(null);
   const tabTemplateReturnFocusRef = useTemplateTabDialogReturnFocusRef();
-  const historyReturnFocusRef = useRef(null);
   useModalFocusTrap(
     settingsDialog.section === "profile",
     profileDialogRef,
@@ -690,7 +567,6 @@ export default function App() {
     writingSettingsTriggerRef,
   );
   const aiStreamRegistry = useAiStreamRegistry();
-  const aiPreviousSidebarsRef = useRef(null);
   const {
     confirmDialogResolverRef,
     promptDialogResolverRef,
@@ -725,25 +601,6 @@ export default function App() {
     };
   }, []);
 
-  const recordTabMutation = useCallback((tabId, updatedAt = new Date().toISOString()) => {
-    if (!tabId) return false;
-    const mutation = documentRevisionPort.recordMutation(tabId, { updatedAt });
-    const { becameDirty } = mutation;
-    if (tabId === activeTabIdRef.current) {
-      dirtyRef.current = true;
-      if (becameDirty) setDirty(true);
-    }
-    const recoveryBecameStale = mutation.recoveryBecameStale
-      || openTabsRef.current.some((tab) => tab.id === tabId && tab.recoveryRevision != null);
-    if (becameDirty || recoveryBecameStale) {
-      const nextTabs = openTabsRef.current.map((tab) => (
-        tab.id === tabId ? { ...tab, dirty: true, recoveryRevision: null } : tab
-      ));
-      documentStorePort.commitOpenTabs(nextTabs);
-    }
-    return becameDirty;
-  }, []);
-
   const releaseTabRuntimeState = useCallback((tabId) => {
     documentTabRuntimePort.release(tabId);
     pageViewSessionStore.delete(tabId);
@@ -754,58 +611,6 @@ export default function App() {
     });
   }, [pageViewSessionStore]);
 
-  const mainEditorExtensions = useMemo(() => createPaperEditorExtensions(), []);
-  const rightEditorExtensions = useMemo(() => createPaperEditorExtensions(), []);
-  const mainEditorOptions = useMemo(() => ({
-    shouldRerenderOnTransaction: false,
-    extensions: mainEditorExtensions,
-    content: documentStateRef.current.html,
-    editorProps: {
-      attributes: {
-        class: "paper-editor",
-        spellcheck: "true",
-      },
-    },
-    onCreate: () => {
-      readyRef.current = true;
-    },
-    onSelectionUpdate: ({ editor: activeEditor }) => {
-      const { from, to } = activeEditor.state.selection;
-      editorSelectionRef.current = { from, to };
-    },
-    onFocus: () => setActivePane("main"),
-    onUpdate: ({ transaction }) => {
-      if (transaction?.getMeta?.("paperKnowledgeDerived") || transaction?.getMeta?.("paperStructuredDerived")) return;
-      if (applyingRef.current) return;
-      const tabId = activeTabIdRef.current;
-      documentTabRuntimePort.setEditorSource(tabId, "main");
-      recordTabMutation(tabId);
-    },
-  }), [mainEditorExtensions, recordTabMutation]);
-  const rightEditorOptions = useMemo(() => ({
-    shouldRerenderOnTransaction: false,
-    extensions: rightEditorExtensions,
-    content: "<p></p>",
-    editorProps: {
-      attributes: {
-        class: "paper-editor",
-        spellcheck: "true",
-      },
-    },
-    onSelectionUpdate: ({ editor: activeEditor }) => {
-      const { from, to } = activeEditor.state.selection;
-      rightSplitSelectionRef.current = { from, to };
-    },
-    onFocus: () => setActivePane("right"),
-    onUpdate: ({ transaction }) => {
-      if (transaction?.getMeta?.("paperKnowledgeDerived") || transaction?.getMeta?.("paperStructuredDerived")) return;
-      if (rightPaneEditorHydrator.isApplying()) return;
-      const splitId = rightSplitTabIdRef.current;
-      if (!splitId) return;
-      documentTabRuntimePort.setEditorSource(splitId, "right");
-      recordTabMutation(splitId);
-    },
-  }), [recordTabMutation, rightEditorExtensions]);
   const activeSecondaryView = useMemo(
     () => getActiveWorkspaceView(workspaceGroups, WORKSPACE_GROUP_ID.SECONDARY),
     [workspaceGroups],
@@ -818,10 +623,26 @@ export default function App() {
     return rightSplitTab.document;
   }, [activeTabId, rightSplitTab]);
 
-  const editor = useEditor(mainEditorOptions);
-
-  const rightSplitEditor = useEditor(rightEditorOptions);
-  rightSplitEditorRuntimeRef.current = rightSplitEditor;
+  const {
+    session: editorSession,
+    editor,
+    rightSplitEditor,
+    editorSelectionRef,
+    rightSplitSelectionRef,
+    rightSplitEditorRuntimeRef,
+  } = useDocumentEditors({
+    documentStorePort,
+    groupStorePort,
+    runtime: documentRuntimeKernel,
+    mainCanvasRef,
+    rightCanvasRef,
+    letterTemplates,
+    setActivePane,
+    debugLog: (...args) => bridge.debugLog?.(...args),
+  });
+  const {
+    getSaveDocument, getRightSplitSaveDocument, recordTabMutation, snapshotLiveTabs,
+  } = editorSession;
 
   useEffect(() => {
     writingAssistanceSessions.main.attach(editor);
@@ -867,7 +688,6 @@ export default function App() {
     structureWorkDocument,
     structureWorkEditor,
     structureWorkPath,
-    structureWorkTabId,
     visibleFootnotes,
     workspaceRelationshipContextKey,
     workspaceRelationshipContextRef,
@@ -1109,7 +929,6 @@ export default function App() {
     aiApplyResolverLabel,
     aiHasUsableProvider,
     availableAiProviders,
-    effectiveAiChoice,
     effectiveAiConfig,
     effectiveAiProvider,
   } = useAiConfigDerived({
@@ -1336,22 +1155,8 @@ export default function App() {
   }, [activePane, activeTabId, openTabs, rightSplitTabId, setRightSplitTabId, workspaceGroups]);
 
   useEffect(() => {
-    if (!rightSplitEditor || !rightSplitTabId) {
-      return;
-    }
-    const splitTab = openTabsRef.current.find((tab) => tab.id === rightSplitTabId);
-    const splitDocument = splitTab?.id === activeTabIdRef.current ? documentStateRef.current : splitTab?.document;
-    if (!splitDocument) {
-      return;
-    }
-    rightPaneEditorHydrator.hydrate({
-      comments: splitDocument.comments,
-      editorJson: splitTab?.editorJson,
-      html: splitDocument.html || "<p></p>",
-      scrollState: splitTab?.scrollState,
-      selectionState: splitTab?.selectionState,
-    });
-  }, [rightSplitEditor, rightSplitTabId]);
+    if (rightSplitEditor && rightSplitTabId) editorSession.restoreRightTab(rightSplitTabId);
+  }, [editorSession, rightSplitEditor, rightSplitTabId]);
 
   useEffect(() => {
     currentPathRef.current = currentPath;
@@ -1450,7 +1255,7 @@ export default function App() {
         to,
       },
       restoreFocus: () => {
-        let currentEditor = null;
+        let currentEditor;
         let targetSelectionRef = null;
         let targetDocumentVisible = false;
         if (activeTabIdRef.current === targetTabId) {
@@ -1686,7 +1491,7 @@ export default function App() {
     }
   }, [commentPanel?.commentId, commentPanelComment]);
 
-  const handleStartComment = useCallback((pane, selection, position) => {
+  const handleStartComment = (pane, selection, position) => {
     if (isDocumentPaneReadOnly(pane)) {
       showStatus("当前信笺为只读，不能添加评注", "warning");
       return;
@@ -1709,7 +1514,7 @@ export default function App() {
       x: Math.max(12, Math.min(position?.left || window.innerWidth / 2, window.innerWidth - 352)),
       y: Math.max(52, Math.min((position?.top || 120) + 22, window.innerHeight - 300)),
     });
-  }, [documentState, editor, isDocumentPaneReadOnly, rightSplitDocument, rightSplitEditor, showStatus]);
+  };
 
   const handleOpenComment = useCallback((pane, comment, position) => {
     if (!comment?.id) {
@@ -1811,37 +1616,6 @@ export default function App() {
     showStatus("已清理信笺切换缓存", "success");
   }, [showStatus]);
 
-  const snapshotLiveTabs = useCallback(({ includeEditorJson = false } = {}) => {
-    const activeId = activeTabIdRef.current;
-    const splitId = rightSplitTabIdRef.current;
-    return captureDocumentWorkspaceSnapshot({
-      activeDocument: documentStateRef.current,
-      activeTabId: activeId,
-      currentDirty: dirtyRef.current,
-      currentPath: currentPathRef.current,
-      estimateSerializedBytes,
-      includeEditorJson,
-      mainPane: {
-        serializeDocument: () => getSaveDocumentRef.current?.(),
-        readEditorJson: () => editor?.getJSON?.() || null,
-        readScrollState: () => readCanvasScrollState(mainCanvasRef.current),
-      },
-      revisionPort: documentRevisionPort,
-      rightPane: {
-        serializeDocument: () => getRightSplitSaveDocumentRef.current?.(),
-        readEditorJson: () => rightSplitEditor?.getJSON?.() || null,
-        readScrollState: () => readCanvasScrollState(rightCanvasRef.current),
-        readSelectionState: () => readEditorSelectionState(rightSplitEditor),
-      },
-      rightTabId: splitId,
-      runtimePort: {
-        isDirty: (tabId) => documentDirtyPort.isDirty(tabId),
-        readEditorSource: (tabId) => documentTabRuntimePort.readEditorSource(tabId),
-      },
-      tabs: openTabsRef.current,
-    });
-  }, [editor, rightSplitEditor]);
-
   const openSearch = useCallback((scope = "document", options = {}) => {
     if (scope === "workspace" && !writingWorkspaceRoot) {
       showStatus("请先打开一个文件夹", "warning");
@@ -1875,10 +1649,12 @@ export default function App() {
   }, [activeWorkEditor]);
 
   useEffect(() => {
-    if (!activeWorkEditor) return undefined;
+    if (!activeWorkEditor || searchMode !== "document" || !searchQuery) {
+      setDocumentSearchState(EMPTY_DOCUMENT_SEARCH);
+      return undefined;
+    }
     const update = () => {
-      const next = searchDocumentText(activeWorkEditor.state.doc, searchMode === "document" ? searchQuery : "");
-      setDocumentSearchState(next);
+      setDocumentSearchState(searchDocumentText(activeWorkEditor.state.doc, searchQuery));
     };
     update();
     activeWorkEditor.on("update", update);
@@ -1920,7 +1696,7 @@ export default function App() {
     }
   }, [pendingResearchDocumentSearch, rightSplitEditor, rightSplitTabId]);
 
-  const replaceDocumentSearchMatches = useCallback((replaceAll = false) => {
+  const replaceDocumentSearchMatches = (replaceAll = false) => {
     if (!activeWorkEditor || activeWorkReadOnly) {
       if (activeWorkReadOnly) showStatus("当前文档为只读，不能替换", "warning");
       return;
@@ -1935,7 +1711,7 @@ export default function App() {
     activeWorkEditor.view.dispatch(transaction.scrollIntoView());
     activeWorkEditor.commands.focus();
     showStatus(replaceAll ? `已替换 ${matches.length} 处匹配` : "已替换当前匹配", "success");
-  }, [activeWorkEditor, activeWorkReadOnly, documentReplaceValue, documentSearchState, showStatus]);
+  };
 
   useEffect(() => {
     if (searchMode !== "workspace" || !writingWorkspaceRoot) return undefined;
@@ -2183,178 +1959,19 @@ export default function App() {
   });
 
   const applyDocument = useCallback(
-    (nextDocument, nextPath = "", nextDirty = false, options = {}) => {
-      const startedAt = window.performance?.now?.() || Date.now();
-      const normalized = normalizeDocument(nextDocument, letterTemplates);
-      const runId = applyDocumentRunRef.current + 1;
-      applyDocumentRunRef.current = runId;
-      applyingRef.current = true;
-      documentStateRef.current = normalized;
-      currentPathRef.current = nextPath;
-      dirtyRef.current = nextDirty;
-      const activeId = activeTabIdRef.current;
-      documentTabRuntimePort.setEditorSource(activeId, "main");
-      documentRevisionPort.commitLiveUpdatedAt(activeId, normalized.updatedAt);
-      if (nextDirty) documentDirtyPort.markDirty(activeId);
-      else documentDirtyPort.markClean(activeId);
-      setDocumentState(normalized);
-      setCurrentPath(nextPath);
-      setDirty(nextDirty);
-      window.requestAnimationFrame(() => {
-        if (applyDocumentRunRef.current !== runId) {
-          return;
-        }
-        const setContentStartedAt = window.performance?.now?.() || Date.now();
-        let contentSource = options.editorJson ? "json-cache" : "html";
-        try {
-          replaceEditorContentWithoutHistory(editor, options.editorJson || normalized.html || "<p></p>");
-        } catch (error) {
-          contentSource = "html-fallback";
-          replaceEditorContentWithoutHistory(editor, normalized.html || "<p></p>");
-          bridge.debugLog?.("renderer:document:set-content-fallback", {
-            path: nextPath,
-            message: error?.message || String(error),
-          });
-        }
-        syncDocumentCommentDecorations(editor, normalized.comments);
-        setDocumentCommentVisibility(editor, aiMode || printMode || imageExportMode);
-        const setContentMs = (window.performance?.now?.() || Date.now()) - setContentStartedAt;
-        bridge.debugLog?.("renderer:document:applied", {
-          path: nextPath,
-          contentSource,
-          htmlChars: (normalized.html || "").length,
-          setContentMs: Math.round(setContentMs),
-          totalMs: Math.round((window.performance?.now?.() || Date.now()) - startedAt),
-        });
-        window.requestAnimationFrame(() => {
-          if (applyDocumentRunRef.current === runId) {
-            restoreCanvasScrollState(mainCanvasRef.current, options.scrollState);
-          }
-        });
-        window.setTimeout(() => {
-          if (applyDocumentRunRef.current === runId) {
-            applyingRef.current = false;
-          }
-        }, 0);
-      });
-    },
-    [aiMode, editor, imageExportMode, letterTemplates, printMode],
+    (document, path, dirty, options) => editorSession.applyDocument(
+      document, path, dirty, options, aiMode || printMode || imageExportMode,
+    ),
+    [aiMode, editorSession, imageExportMode, printMode],
   );
-
-  const getSaveDocument = useCallback(() => {
-    const sourceDocument = documentStateRef.current;
-    return serializePaneDocument({
-      inferTitle,
-      letterTemplates,
-      liveUpdatedAt: documentRevisionPort.readLiveUpdatedAt(activeTabIdRef.current),
-      normalizeDocument,
-      pane: {
-        readComments: (fallback) => getDocumentComments(editor, fallback),
-        readHtml: () => editor?.getHTML(),
-        readText: () => editor?.getText(),
-      },
-      sourceDocument,
-      stripDerivedHtml: stripDerivedKnowledgeDataFromHtml,
-    });
-  }, [editor, letterTemplates]);
-
-  const getRightSplitSaveDocument = useCallback(() => {
-    const splitId = rightSplitTabIdRef.current;
-    const splitTab = openTabsRef.current.find((tab) => tab.id === splitId);
-    const sourceDocument = splitId === activeTabIdRef.current
-      ? documentStateRef.current
-      : (splitTab?.document || rightSplitDocument);
-    if (!sourceDocument) {
-      return null;
-    }
-    return serializePaneDocument({
-      inferTitle,
-      letterTemplates,
-      liveUpdatedAt: documentRevisionPort.readLiveUpdatedAt(splitId),
-      normalizeDocument,
-      pane: {
-        readComments: (fallback) => getDocumentComments(rightSplitEditor, fallback),
-        readHtml: () => rightSplitEditor?.getHTML(),
-        readText: () => rightSplitEditor?.getText(),
-      },
-      sourceDocument,
-      stripDerivedHtml: stripDerivedKnowledgeDataFromHtml,
-    });
-  }, [letterTemplates, rightSplitDocument, rightSplitEditor]);
-
-  useEffect(() => {
-    getSaveDocumentRef.current = getSaveDocument;
-  }, [getSaveDocument]);
-
-  useEffect(() => {
-    getRightSplitSaveDocumentRef.current = getRightSplitSaveDocument;
-  }, [getRightSplitSaveDocument]);
-
-  const handleTitleChange = useCallback((title) => {
-    if (activeTabReadOnly) return;
-    const tabId = activeTabIdRef.current;
-    const updatedAt = new Date().toISOString();
-    recordTabMutation(tabId, updatedAt);
-    const nextDocument = { ...documentStateRef.current, title: String(title || "").slice(0, DOCUMENT_TITLE_MAX_CHARS), updatedAt };
-    documentStateRef.current = nextDocument;
-    setDocumentState(nextDocument);
-  }, [activeTabReadOnly, recordTabMutation]);
-
-  const handleAuthorChange = useCallback((author) => {
-    if (activeTabReadOnly) return;
-    const tabId = activeTabIdRef.current;
-    const updatedAt = new Date().toISOString();
-    recordTabMutation(tabId, updatedAt);
-    const nextDocument = { ...documentStateRef.current, author: author.slice(0, 40), updatedAt };
-    documentStateRef.current = nextDocument;
-    setDocumentState(nextDocument);
-  }, [activeTabReadOnly, recordTabMutation]);
-
-  const handleDateChange = useCallback((displayDate) => {
-    if (activeTabReadOnly) return;
-    const tabId = activeTabIdRef.current;
-    const updatedAt = new Date().toISOString();
-    recordTabMutation(tabId, updatedAt);
-    const nextDocument = { ...documentStateRef.current, displayDate: displayDate.slice(0, 40), updatedAt };
-    documentStateRef.current = nextDocument;
-    setDocumentState(nextDocument);
-  }, [activeTabReadOnly, recordTabMutation]);
-
-  const updateRightSplitDocument = useCallback((patch) => {
-    if (rightSplitReadOnly) return;
-    const splitId = rightSplitTabIdRef.current;
-    if (!splitId) {
-      return;
-    }
-    const updatedAt = new Date().toISOString();
-    recordTabMutation(splitId, updatedAt);
-    const nextTabs = openTabsRef.current.map((tab) => (
-      tab.id === splitId
-        ? { ...tab, title: patch.title ?? tab.title, document: { ...tab.document, ...patch, updatedAt }, dirty: true }
-        : tab
-    ));
-    openTabsRef.current = nextTabs;
-    setOpenTabs(nextTabs);
-    if (splitId === activeTabIdRef.current) {
-      setDocumentState((previous) => {
-        const nextDocument = { ...previous, ...patch, updatedAt };
-        documentStateRef.current = nextDocument;
-        return nextDocument;
-      });
-    }
-  }, [recordTabMutation, rightSplitReadOnly]);
-
-  const handleRightSplitTitleChange = useCallback((title) => {
-    updateRightSplitDocument({ title: String(title || "").slice(0, DOCUMENT_TITLE_MAX_CHARS) });
-  }, [updateRightSplitDocument]);
-
-  const handleRightSplitAuthorChange = useCallback((author) => {
-    updateRightSplitDocument({ author: author.slice(0, 40) });
-  }, [updateRightSplitDocument]);
-
-  const handleRightSplitDateChange = useCallback((displayDate) => {
-    updateRightSplitDocument({ displayDate: displayDate.slice(0, 40) });
-  }, [updateRightSplitDocument]);
+  const mainMetadata = useMemo(
+    () => createMetadataActions(editorSession, "main", activeTabReadOnly),
+    [activeTabReadOnly, editorSession],
+  );
+  const rightMetadata = useMemo(
+    () => createMetadataActions(editorSession, "right", rightSplitReadOnly),
+    [editorSession, rightSplitReadOnly],
+  );
 
   const updateDocumentSplitRatio = useCallback((value) => {
     const next = normalizeWorkspaceSplitRatio(value);
@@ -2452,7 +2069,6 @@ export default function App() {
     researchViewsPort: workspaceResearchViewsPort,
     selectGroupView: selectWorkspaceGroupView,
     selectTab: selectWorkspaceTab,
-    toggleRightSplit: toggleWorkspaceRightSplit,
     updateResearchViewState: commitResearchViewState,
   } = workspaceGroupsController;
   const {
@@ -2463,19 +2079,6 @@ export default function App() {
   useEffect(() => {
     reconcileWorkspaceTabs(openTabs);
   }, [openTabs]);
-
-  const handleToggleRightSplit = useCallback((tabId) => {
-    prepareSecondaryPanePageView();
-    return toggleWorkspaceRightSplit(tabId, {
-      applyDocument,
-      snapshotTabs: snapshotLiveTabs,
-    });
-  }, [
-    applyDocument,
-    prepareSecondaryPanePageView,
-    snapshotLiveTabs,
-    toggleWorkspaceRightSplit,
-  ]);
 
   const addOrActivateDocumentTab = useCallback(
     (
@@ -2629,6 +2232,9 @@ export default function App() {
         commitPatch: persistSession,
       },
       tabLifecyclePort: {
+        detachDocument: (tab) => migrateAiRequestDocumentKey(
+          documentRuntimeKey(tab.path, tab.id), documentRuntimeKey("", tab.id),
+        ),
         releaseRuntime: releaseTabRuntimeState,
       },
       uiPort: {
@@ -2648,6 +2254,7 @@ export default function App() {
       groupStorePort,
       handleSelectTab,
       letterTemplates,
+      migrateAiRequestDocumentKey,
       newDocumentTemplateId,
       persistSession,
       recordTabMutation,
@@ -2706,6 +2313,7 @@ export default function App() {
     () => createDocumentPersistenceController({
       applicationPort: {
         applyDocument,
+        applyRightDocument: editorSession.applyRightDocument,
         captureSaveDocument: ({ isRightSplit }) => (
           isRightSplit ? getRightSplitSaveDocument() : getSaveDocument()
         ),
@@ -2795,7 +2403,11 @@ export default function App() {
           tone: "save",
           icon: Save,
           eyebrow: "关闭前确认",
-          title: dirtyTabs.length > 1 ? `${dirtyTabs.length} 篇信笺尚未保存` : "当前信笺尚未保存",
+          title: dirtyTabs.length === 1 && dirtyTabs[0].id === (
+            activePaneRef.current === "right" ? rightSplitTabIdRef.current : activeTabIdRef.current
+          )
+            ? "当前信笺尚未保存"
+            : `${dirtyTabs.length} 篇信笺尚未保存`,
           message: "选择保存并关闭，会先保存已有文件。",
           detail: "未命名信笺会保存为临时会话文件，下次启动会恢复打开。",
           cancelValue: "cancel",
@@ -2868,6 +2480,7 @@ export default function App() {
       letterTemplates,
       migrateAiRequestDocumentKey,
       newDocumentTemplateId,
+      editorSession,
       selectionAi.getTabSessionSummary,
       sessionStatePort,
       showConfirmDialog,
@@ -3007,7 +2620,6 @@ export default function App() {
   const handleImportDocument = workspaceFileOpenPort.importDocument;
   const handleOpenFolder = workspaceFileNavigationPort.chooseFolder;
   const handleOpenFolderPath = workspaceFileNavigationPort.navigateFolder;
-  const refreshFolder = workspaceFileNavigationPort.refreshFolder;
   const handleOpenFolderFile = workspaceFileOpenPort.openDocumentPath;
 
   const handleCompositionComplete = useCallback(async (output) => {
@@ -3052,476 +2664,28 @@ export default function App() {
     updatePageViewStateForTab(tabId, applyPageDisplaySize(current, displaySize));
   }, [getPageViewStateForTab, updatePageViewStateForTab]);
 
-  const handleOpenDocumentHistory = useCallback((
-    tabId = activeWorkTabId,
-    returnFocusElement = null,
-  ) => {
-    if (!tabId) return;
-    historyReturnFocusRef.current = returnFocusElement
-      || window.document.activeElement
-      || null;
-    setHistoryDialog({
-      open: true,
-      tabId,
-    });
-  }, [activeWorkTabId]);
+  const { handleOpenDocumentHistory, historyOpen, historyProps } = useDocumentHistory({
+    letterTemplates, activeTabId, activeTabIdRef, documentStorePort, openTabs,
+    openTabsRef, rightSplitTabId, rightSplitTabIdRef, documentDirtyPort,
+    documentRevisionPort, editorSession, getSaveDocument, getRightSplitSaveDocument,
+    activeWorkTabId, showConfirmDialog, showStatus, applyDocument,
+    documentPersistenceController,
+  });
 
-  const handlePrepareDocumentHistoryOperation = useCallback(
-    () => prepareDocumentHistoryOperation({
-      tabId: historyDialog.tabId,
-      persistenceController: documentPersistenceController,
-      documentStorePort,
-      dirtyPort: documentDirtyPort,
-      revisionPort: documentRevisionPort,
-      getDocumentRevision: (path) => bridge.getDocumentRevision?.(path),
-    }),
-    [
-      documentDirtyPort,
-      documentPersistenceController,
-      documentRevisionPort,
-      documentStorePort,
-      historyDialog.tabId,
-    ],
-  );
-
-  const handleOpenCanvasDocumentContext = useCallback((event, pane) => {
-    if (!event) return;
-    if (aiMode) {
-      event.preventDefault?.();
-      event.stopPropagation?.();
-      return;
-    }
-    const groupId = pane === "right"
-      ? WORKSPACE_GROUP_ID.SECONDARY
-      : WORKSPACE_GROUP_ID.PRIMARY;
-    const view = getActiveWorkspaceView(workspaceGroupsRef.current, groupId);
-    if (!view || view.kind !== WORKSPACE_VIEW_KIND.DOCUMENT) return;
-    event.preventDefault();
-    event.stopPropagation();
-    setActivePane(pane === "right" ? "right" : "main");
-    const tab = openTabsRef.current.find((candidate) => candidate.id === view.tabId);
-    setDocumentContextMenu(positionDocumentContextMenu(event, {
-      groupId,
-      viewId: view.viewId,
-      tabId: view.tabId,
-      title: tab?.title || "当前信笺",
-    }));
-  }, [aiMode, setActivePane]);
-
-  const handleOpenEmojiPicker = useCallback(() => {
-    const editorId = splitPaneActive ? "right" : "main";
-    const context = captureEmojiInsertionContext({
-      tabId: activeWorkTabId,
-      documentId: activeWorkDocument?.documentId,
-      editorId,
-      editor: activeWorkEditor,
-      revision: documentRevisionPort.readLiveRevision(activeWorkTabId),
-    });
-    if (!context) {
-      showStatus("当前选区无法插入表情", "warning");
-      return;
-    }
-    setEmojiPicker({ open: true, context });
-  }, [
-    activeWorkDocument?.documentId,
-    activeWorkEditor,
-    activeWorkTabId,
-    documentRevisionPort,
-    showStatus,
-    splitPaneActive,
-  ]);
-
-  const handleSelectEmoji = useCallback((unicode) => {
-    const editorId = splitPaneActive ? "right" : "main";
-    return insertEmojiFromContext(emojiPicker.context, {
-      tabId: activeWorkTabId,
-      documentId: activeWorkDocument?.documentId,
-      editorId,
-      editor: activeWorkEditor,
-      revision: documentRevisionPort.readLiveRevision(activeWorkTabId),
-    }, unicode);
-  }, [
-    activeWorkDocument?.documentId,
-    activeWorkEditor,
-    activeWorkTabId,
-    documentRevisionPort,
-    emojiPicker.context,
-    splitPaneActive,
-  ]);
-
-  const closeProfessionalUi = useCallback(() => {
-    setProfessionalUi({
-      kind: "",
-      editor: null,
-      tabId: "",
-      documentId: "",
-      revision: "",
-      selection: null,
-      initialValue: null,
-      updatePosition: null,
-    });
-  }, []);
-
-  const handleInsertCodeBlock = useCallback(() => {
-    if (!activeWorkEditor || activeWorkReadOnly) {
-      showStatus("当前信笺不可编辑", "warning");
-      return false;
-    }
-    return insertCodeBlock(activeWorkEditor, {
-      language: "plaintext",
-      wrap: false,
-    });
-  }, [activeWorkEditor, activeWorkReadOnly, showStatus]);
-
-  const handleInsertBookmark = useCallback(() => {
-    if (!activeWorkEditor || activeWorkReadOnly) {
-      showStatus("当前信笺不可编辑", "warning");
-      return false;
-    }
-    const inserted = insertBookmark(activeWorkEditor);
-    if (inserted) {
-      setLeftSidebarCollapsed(false);
-      setLeftSidebarMode("structure");
-      setStructureMode("bookmarks");
-    }
-    return inserted;
-  }, [activeWorkEditor, activeWorkReadOnly, showStatus]);
-
-  const openProfessionalUi = useCallback((kind, initialValue = null) => {
-    if (!activeWorkEditor || activeWorkReadOnly) {
-      showStatus("当前信笺不可编辑", "warning");
-      return;
-    }
-    const { from, to } = activeWorkEditor.state.selection;
-    setProfessionalUi({
-      kind,
-      editor: activeWorkEditor,
-      tabId: activeWorkTabId,
-      documentId: String(activeWorkDocument?.documentId || ""),
-      revision: documentRevisionPort.readLiveRevision(activeWorkTabId),
-      selection: { from, to },
-      initialValue,
-      updatePosition: null,
-    });
-  }, [
-    activeWorkDocument?.documentId,
-    activeWorkEditor,
-    activeWorkReadOnly,
-    activeWorkTabId,
-    documentRevisionPort,
-    showStatus,
-  ]);
-
-  const resolveProfessionalTarget = useCallback(() => {
-    const stale = (
-      !professionalUi.kind
-      || !professionalUi.editor
-      || professionalUi.editor !== activeWorkEditor
-      || professionalUi.tabId !== activeWorkTabId
-      || professionalUi.documentId !== String(activeWorkDocument?.documentId || "")
-      || professionalUi.revision !== documentRevisionPort.readLiveRevision(activeWorkTabId)
-      || activeWorkReadOnly
-    );
-    if (stale) {
-      closeProfessionalUi();
-      showStatus("信笺或选区已变化，请重新打开元素面板", "warning");
-      return null;
-    }
-    const maximum = professionalUi.editor.state.doc.content.size;
-    const from = Math.max(0, Math.min(maximum, Number(professionalUi.selection?.from) || 0));
-    const to = Math.max(from, Math.min(maximum, Number(professionalUi.selection?.to) || from));
-    const restored = professionalUi.editor
-      .chain()
-      .focus()
-      .setTextSelection({ from, to })
-      .run();
-    return restored ? professionalUi.editor : null;
-  }, [
-    activeWorkDocument?.documentId,
-    activeWorkEditor,
-    activeWorkReadOnly,
-    activeWorkTabId,
-    closeProfessionalUi,
-    documentRevisionPort,
-    professionalUi,
-    showStatus,
-  ]);
-
-  const handleInsertMathDraft = useCallback((draft, operation = {}) => {
-    if (
-      operation.update
-      && Number.isFinite(Number(operation.position))
-      && professionalUi.editor
-      && professionalUi.editor === activeWorkEditor
-      && professionalUi.tabId === activeWorkTabId
-      && professionalUi.revision === documentRevisionPort.readLiveRevision(activeWorkTabId)
-    ) {
-      return updateMathDraftAt(
-        professionalUi.editor,
-        Number(operation.position),
-        draft,
-      );
-    }
-    const targetEditor = resolveProfessionalTarget();
-    return targetEditor ? insertMathDraft(targetEditor, draft) : false;
-  }, [
-    activeWorkEditor,
-    activeWorkTabId,
-    documentRevisionPort,
-    professionalUi.editor,
-    professionalUi.revision,
-    professionalUi.tabId,
-    resolveProfessionalTarget,
-  ]);
-
-  const handleInsertMermaidDraft = useCallback((draft, operation = {}) => {
-    if (
-      operation.update
-      && Number.isFinite(Number(operation.position))
-      && professionalUi.editor
-      && professionalUi.editor === activeWorkEditor
-      && professionalUi.tabId === activeWorkTabId
-      && professionalUi.revision === documentRevisionPort.readLiveRevision(activeWorkTabId)
-    ) {
-      return updateMermaidDraftAt(
-        professionalUi.editor,
-        Number(operation.position),
-        draft,
-      );
-    }
-    const targetEditor = resolveProfessionalTarget();
-    return targetEditor ? applyMermaidDraft(targetEditor, draft) : false;
-  }, [
-    activeWorkEditor,
-    activeWorkTabId,
-    documentRevisionPort,
-    professionalUi.editor,
-    professionalUi.revision,
-    professionalUi.tabId,
-    resolveProfessionalTarget,
-  ]);
-
-  useEffect(() => {
-    if (!professionalUi.kind) return;
-    if (
-      professionalUi.editor !== activeWorkEditor
-      || professionalUi.tabId !== activeWorkTabId
-      || professionalUi.documentId !== String(activeWorkDocument?.documentId || "")
-      || activeWorkReadOnly
-    ) {
-      closeProfessionalUi();
-    }
-  }, [
-    activeWorkDocument?.documentId,
-    activeWorkEditor,
-    activeWorkReadOnly,
-    activeWorkTabId,
-    closeProfessionalUi,
-    professionalUi.documentId,
-    professionalUi.editor,
-    professionalUi.kind,
-    professionalUi.tabId,
-  ]);
-
-  useEffect(() => {
-    const handleMathEditRequest = (event) => {
-      const detail = event?.detail || {};
-      const targetEditor = detail.editor;
-      const position = Number(detail.position);
-      if (!targetEditor || !Number.isFinite(position)) return;
-
-      const inMain = targetEditor === editor;
-      const inRight = targetEditor === rightSplitEditor;
-      if (!inMain && !inRight) return;
-      const tabId = inRight ? rightSplitTabIdRef.current : activeTabIdRef.current;
-      const targetDocument = inRight ? rightSplitDocument : documentStateRef.current;
-      const readOnly = inRight ? rightSplitReadOnly : activeTabReadOnly;
-      if (!tabId || readOnly) {
-        showStatus("当前信笺不可编辑", "warning");
-        return;
-      }
-      const node = targetEditor.state.doc.nodeAt(position);
-      setActivePane(inRight ? "right" : "main");
-      setProfessionalUi({
-        kind: "math",
-        editor: targetEditor,
-        tabId,
-        documentId: String(targetDocument?.documentId || ""),
-        revision: documentRevisionPort.readLiveRevision(tabId),
-        selection: {
-          from: position,
-          to: Math.min(targetEditor.state.doc.content.size, position + (node?.nodeSize || 1)),
-        },
-        initialValue: detail.initialValue || null,
-        updatePosition: position,
-      });
-    };
-    window.addEventListener(PAPER_MATH_EDIT_REQUEST_EVENT, handleMathEditRequest);
-    return () => window.removeEventListener(PAPER_MATH_EDIT_REQUEST_EVENT, handleMathEditRequest);
-  }, [
-    activeTabReadOnly,
-    documentRevisionPort,
-    editor,
-    rightSplitDocument,
-    rightSplitEditor,
-    rightSplitReadOnly,
-    setActivePane,
-    showStatus,
-  ]);
-
-  useEffect(() => {
-    const handleMermaidEditRequest = (event) => {
-      const detail = event?.detail || {};
-      const targetEditor = detail.editor;
-      const position = Number(detail.position);
-      if (!targetEditor || !Number.isFinite(position)) return;
-
-      const inMain = targetEditor === editor;
-      const inRight = targetEditor === rightSplitEditor;
-      if (!inMain && !inRight) return;
-      const tabId = inRight ? rightSplitTabIdRef.current : activeTabIdRef.current;
-      const targetDocument = inRight ? rightSplitDocument : documentStateRef.current;
-      const readOnly = inRight ? rightSplitReadOnly : activeTabReadOnly;
-      if (!tabId || readOnly) {
-        showStatus("当前信笺不可编辑", "warning");
-        return;
-      }
-      const node = targetEditor.state.doc.nodeAt(position);
-      if (!node || node.type.name !== "paperMermaid") return;
-      setActivePane(inRight ? "right" : "main");
-      setProfessionalUi({
-        kind: "mermaid",
-        editor: targetEditor,
-        tabId,
-        documentId: String(targetDocument?.documentId || ""),
-        revision: documentRevisionPort.readLiveRevision(tabId),
-        selection: {
-          from: position,
-          to: Math.min(targetEditor.state.doc.content.size, position + node.nodeSize),
-        },
-        initialValue: detail.initialValue || null,
-        updatePosition: position,
-      });
-    };
-    window.addEventListener(PAPER_MERMAID_EDIT_REQUEST_EVENT, handleMermaidEditRequest);
-    return () => window.removeEventListener(PAPER_MERMAID_EDIT_REQUEST_EVENT, handleMermaidEditRequest);
-  }, [
-    activeTabReadOnly,
-    documentRevisionPort,
-    editor,
-    rightSplitDocument,
-    rightSplitEditor,
-    rightSplitReadOnly,
-    setActivePane,
-    showStatus,
-  ]);
-
-  useEffect(() => {
-    const handleBookmarkActivate = (event) => {
-      const editorDom = event?.detail?.editorDom;
-      if (!editorDom) return;
-      if (editorDom === rightSplitEditor?.view?.dom) setActivePane("right");
-      else if (editorDom === editor?.view?.dom) setActivePane("main");
-      else return;
-      setLeftSidebarCollapsed(false);
-      setLeftSidebarMode("structure");
-      setStructureMode("bookmarks");
-    };
-    window.addEventListener(PAPER_BOOKMARK_ACTIVATE_EVENT, handleBookmarkActivate);
-    return () => window.removeEventListener(PAPER_BOOKMARK_ACTIVATE_EVENT, handleBookmarkActivate);
-  }, [editor, rightSplitEditor, setActivePane]);
-
-  const handleJumpBookmark = useCallback((bookmark) => {
-    const targetEditor = activeWorkEditor;
-    const maximum = targetEditor?.state?.doc?.content?.size || 0;
-    const position = Math.max(0, Math.min(maximum, Number(bookmark?.position) + 1 || 0));
-    if (!targetEditor || !targetEditor.chain().focus().setTextSelection(position).run()) return;
-    window.requestAnimationFrame(() => {
-      try {
-        const target = targetEditor.view.domAtPos(position).node;
-        const element = target.nodeType === (window.Node?.ELEMENT_NODE ?? 1)
-          ? target
-          : target.parentElement;
-        element?.scrollIntoView?.({ block: "center", inline: "nearest" });
-      } catch {
-        // The document may have switched while the frame was pending.
-      }
-    });
-  }, [activeWorkEditor]);
-
-  const handleRemoveBookmark = useCallback((bookmark) => {
-    if (!activeWorkEditor || activeWorkReadOnly) return false;
-    return removeBookmark(activeWorkEditor, bookmark?.bookmarkId);
-  }, [activeWorkEditor, activeWorkReadOnly]);
-
-  const handleRenameBookmark = useCallback(async (bookmark) => {
-    if (!activeWorkEditor || activeWorkReadOnly || !bookmark?.bookmarkId) return false;
-    const nextLabel = await showPromptDialog({
-      eyebrow: "正文书签",
-      title: "编辑书签名称",
-      message: "留空会恢复为正文摘要名称。",
-      label: "书签名称",
-      defaultValue: bookmark.label || "",
-      placeholder: bookmark.context || "例如：关键结论",
-      confirmLabel: "保存",
-      maxLength: 200,
-    });
-    if (nextLabel === null) return false;
-    const normalizedLabel = String(nextLabel).trim();
-    const updated = updateBookmark(activeWorkEditor, bookmark.bookmarkId, {
-      label: normalizedLabel,
-    });
-    if (updated) {
-      showStatus(normalizedLabel ? "书签名称已更新" : "书签名称已清除", "success");
-    }
-    return updated;
-  }, [activeWorkEditor, activeWorkReadOnly, showPromptDialog, showStatus]);
-
-  const handleHistoryRestored = useCallback(async () => {
-    const targetTabId = historyDialog.tabId;
-    const targetTab = openTabsRef.current.find((tab) => tab.id === targetTabId);
-    if (!targetTab?.path) return;
-    const loaded = await bridge.openDocumentPath(targetTab.path);
-    if (!loaded?.document) throw new Error("恢复已写入磁盘，但重新载入失败");
-    const normalized = normalizeDocument(loaded.document, letterTemplates);
-    const nextTabs = openTabsRef.current.map((tab) => (
-      tab.id === targetTabId
-        ? {
-          ...tab,
-          document: normalized,
-          dirty: false,
-          externalChanged: false,
-          diskRevision: loaded.diskRevision || tab.diskRevision,
-          recoveryRevision: null,
-        }
-        : tab
-    ));
-    documentStorePort.commitOpenTabs(nextTabs);
-    documentRevisionPort.commitDiskRevision(
-      targetTabId,
-      loaded.diskRevision || targetTab.diskRevision || null,
-    );
-    documentDirtyPort.markClean(targetTabId);
-    if (targetTabId === activeTabIdRef.current) {
-      applyDocument(normalized, targetTab.path, false);
-    } else if (targetTabId === rightSplitTabIdRef.current) {
-      await rightPaneEditorHydrator.hydrate({
-        comments: normalized.comments,
-        html: normalized.html || "<p></p>",
-      });
-    }
-    setHistoryDialog({ open: false, tabId: "" });
-    showStatus("已恢复所选版本；恢复前安全版本已固定保留", "success");
-  }, [
-    applyDocument,
-    documentDirtyPort,
-    documentRevisionPort,
-    documentStorePort,
-    historyDialog.tabId,
-    letterTemplates,
-    rightPaneEditorHydrator,
-    showStatus,
-  ]);
+  const editTarget = useEditTarget({
+    editorSession, activeWorkEditor, activeWorkReadOnly, activeWorkTabId,
+    activeWorkDocument, activeWorkSelectionRef, splitPaneActive,
+  });
+  const {
+    handleOpenEmojiPicker, handleInsertCodeBlock, handleInsertBookmark, openProfessionalUi,
+    handleJumpBookmark, handleRemoveBookmark, handleRenameBookmark,
+    elementPanelOpen, emojiProps, mathProps, mermaidProps,
+  } = useEditorElements(editTarget, {
+    activeTabIdRef, documentStateRef, rightSplitTabIdRef, setActivePane,
+    setLeftSidebarMode, setStructureMode, setLeftSidebarCollapsed,
+    documentRevisionPort, rightSplitDocument, editor, rightSplitEditor,
+    activeTabReadOnly, rightSplitReadOnly, showPromptDialog, showStatus,
+  });
 
   const handleSaveWritingAssistance = useCallback(async (nextConfig) => {
     const serialized = serializeWritingAssistanceConfig(nextConfig);
@@ -3637,7 +2801,7 @@ export default function App() {
       const affectedTabs = snapshot.filter((tab) => pathIsSameOrInside(tab.path, entry.path));
       const dirtyAffectedTabs = affectedTabs.filter((tab) => tab.dirty);
       const promptedRevisions = new Map(
-        dirtyAffectedTabs.map((tab) => [
+        affectedTabs.map((tab) => [
           tab.id,
           documentRevisionPort.readLiveRevision(tab.id),
         ]),
@@ -3668,7 +2832,10 @@ export default function App() {
         ],
       });
       if (decision !== "delete") return;
-      if ([...promptedRevisions].some(([tabId, revision]) => (
+      const newlyAffected = openTabsRef.current.some((tab) => (
+        pathIsSameOrInside(tab.path, entry.path) && !promptedRevisions.has(tab.id)
+      ));
+      if (newlyAffected || [...promptedRevisions].some(([tabId, revision]) => (
         documentRevisionPort.readLiveRevision(tabId) !== revision
       ))) {
         showStatus("删除确认期间信笺又有修改，请再次确认", "warning");
@@ -3678,9 +2845,10 @@ export default function App() {
       if (!result) return;
       await workspaceFileMutationPort.commitDeleteResult({
         entry,
+        promptedRevisions,
         fallbackFolderPath,
         result,
-        snapshot,
+        snapshot: snapshotLiveTabs({ includeEditorJson: true }),
       });
     } finally {
       barrier.release();
@@ -3763,62 +2931,11 @@ export default function App() {
     return { pane: "main", document: nextDocument, canvas: mainCanvasRef.current };
   }, [editor, exportTarget, getRightSplitSaveDocument, getSaveDocument, rightSplitEditor]);
 
-  useEffect(() => {
-    const handleKeyDown = (event) => {
-      if (isGlobalShortcutBlocked(event)) return;
-      if (event.key === "Escape" && searchMode) {
-        event.preventDefault();
-        closeSearch();
-        return;
-      }
-      if (!(event.ctrlKey || event.metaKey)) return;
-      const key = event.key.toLowerCase();
-      const state = workspaceGroupsRef.current;
-      const focusedGroupId = activePane === "right" && state.secondary.views.length
-        ? WORKSPACE_GROUP_ID.SECONDARY
-        : WORKSPACE_GROUP_ID.PRIMARY;
-      const focusedView = getActiveWorkspaceView(state, focusedGroupId);
-      const focusedResearch = focusedGroupId === WORKSPACE_GROUP_ID.SECONDARY
-        && focusedView?.kind === WORKSPACE_VIEW_KIND.RESEARCH;
-      if (!event.altKey && key === "w") {
-        if (window.document.querySelector("[role='dialog'],[role='alertdialog']")) return;
-        event.preventDefault();
-        if (focusedView) void handleCloseGroupView(focusedGroupId, focusedView.viewId);
-        return;
-      }
-      if (event.altKey && key === "i") {
-        event.preventDefault();
-        handleImportDocument();
-      } else if (event.altKey && key === "e") {
-        event.preventDefault();
-        handleOpenExportDialog();
-      } else if (!event.altKey && key === "n") {
-        event.preventDefault();
-        handleNew();
-      } else if (!event.altKey && key === "o") {
-        event.preventDefault();
-        handleOpen();
-      } else if (key === "s") {
-        event.preventDefault();
-        handleSave(event.shiftKey);
-      } else if (key === "f") {
-        event.preventDefault();
-        if (focusedResearch) {
-          closeSearch();
-          window.dispatchEvent(new CustomEvent("paper-pdf-find"));
-        } else openSearch("document");
-      } else if (key === "h") {
-        event.preventDefault();
-        if (!focusedResearch) openSearch("document", { replace: true });
-      } else if (key === "p") {
-        event.preventDefault();
-        openSearch("workspace");
-      }
-    };
-
-    window.document.addEventListener("keydown", handleKeyDown, true);
-    return () => window.document.removeEventListener("keydown", handleKeyDown, true);
-  }, [activePane, closeSearch, handleCloseGroupView, handleImportDocument, handleNew, handleOpen, handleOpenExportDialog, handleSave, openSearch, searchMode]);
+  useWorkspaceShortcuts({
+    activePane, workspaceGroupsRef, searchMode, openSearch, closeSearch,
+    handleCloseGroupView, handleNew, handleOpen, handleImportDocument, handleSave,
+    handleOpenExportDialog,
+  });
 
   const {
     handleExportPdf,
@@ -3832,153 +2949,11 @@ export default function App() {
     showStatus,
   });
 
-  const handleInsertImage = useCallback(async () => {
-    if (activeWorkReadOnly || !activeWorkEditor) {
-      showStatus("当前信笺为只读，不能插入图片", "warning");
-      return;
-    }
-    let result;
-    try {
-      result = await bridge.pickImage();
-    } catch (error) {
-      showStatus(error?.message || "图片暂存失败，未插入文档", "warning");
-      return;
-    }
-    if (result?.canceled) {
-      return;
-    }
-    if (result?.error === "unsupported-type") {
-      showStatus("不支持这种图片格式，请选择 PNG、JPEG、GIF、WebP 或 BMP", "warning");
-      return;
-    }
-    const src = normalizeImageSource(result?.src || result?.dataUrl);
-    if (!src) {
-      showStatus("图片资源地址无效，未插入文档", "warning");
-      return;
-    }
-    activeWorkEditor?.chain().focus().setImage({
-      src,
-      alt: normalizeImageText(result.name || "图片"),
-      caption: "",
-      width: "78%",
-      imageId: createDocumentId(),
-    }).run();
-  }, [activeWorkEditor, activeWorkReadOnly, showStatus]);
-
-  const handleInsertMedia = useCallback(async (kind) => {
-    if (activeWorkReadOnly || !activeWorkEditor) {
-      showStatus("当前信笺为只读，不能插入媒体", "warning");
-      return;
-    }
-    const picker = kind === "video" ? bridge.pickVideo : bridge.pickAudio;
-    let result;
-    try {
-      result = await picker?.();
-    } catch {
-      showStatus(`${kind === "video" ? "视频" : "音频"}文件读取失败`, "warning");
-      return;
-    }
-    if (!result || result.canceled) {
-      return;
-    }
-    const label = kind === "video" ? "视频" : "音频";
-    const maxBytes = kind === "video" ? VIDEO_MAX_BYTES : AUDIO_MAX_BYTES;
-    if (result.error === "too-large") {
-      showStatus(`${label}文件不能超过 ${Math.round(maxBytes / 1024 / 1024)} MB`, "warning");
-      return;
-    }
-    if (result.error === "unsupported-type") {
-      showStatus(`不支持这个${label}格式`, "warning");
-      return;
-    }
-    const mediaSource = normalizeMediaSource(result.src || result.dataUrl, kind);
-    if (result.error || !mediaSource) {
-      showStatus(`${label}文件读取失败`, "warning");
-      return;
-    }
-    activeWorkEditor?.chain().focus().insertContent({
-      type: "paperMedia",
-      attrs: {
-        kind,
-        src: mediaSource,
-        fileName: normalizeMediaFileName(result.fileName || result.name, `未命名${label}`),
-        mime: normalizeMediaMime(result.mime, kind),
-        width: "78%",
-      },
-    }).run();
-    showStatus(`${label}已插入`, "success");
-  }, [activeWorkEditor, activeWorkReadOnly, showStatus]);
-
-  const handleOpenLinkDialog = useCallback(() => {
-    if (activeWorkReadOnly) {
-      showStatus("当前信笺为只读，不能修改链接", "warning");
-      return;
-    }
-    const context = getEditorLinkContext(activeWorkEditor, activeWorkSelectionRef);
-    if (!context || !activeWorkEditor) {
-      return;
-    }
-    setLinkDialog({ ...context, editor: activeWorkEditor });
-  }, [activeWorkEditor, activeWorkReadOnly, activeWorkSelectionRef, showStatus]);
-
-  const handleCloseLinkDialog = useCallback(() => {
-    setLinkDialog(null);
-  }, []);
-
-  const handleEditLinkFromCanvas = useCallback((context, targetEditor) => {
-    if (!context?.editing || !targetEditor) {
-      return;
-    }
-    setLinkDialog({ ...context, editor: targetEditor });
-  }, []);
-
-  const handleSubmitLink = useCallback(({ text, url }) => {
-    if (!linkDialog?.editor || activeWorkReadOnly) {
-      if (activeWorkReadOnly) showStatus("当前信笺为只读，不能修改链接", "warning");
-      return;
-    }
-    const content = {
-      type: "paperExternalLink",
-      attrs: { href: url, label: text },
-    };
-    linkDialog.editor
-      .chain()
-      .focus()
-      .insertContentAt({ from: linkDialog.from, to: linkDialog.to }, content)
-      .setTextSelection(linkDialog.from + 1)
-      .run();
-    setLinkDialog(null);
-    showStatus(linkDialog.editing ? "链接已更新" : "链接已插入", "success");
-  }, [activeWorkReadOnly, linkDialog, showStatus]);
-
-  const handleRemoveLink = useCallback(() => {
-    if (!linkDialog?.editor || activeWorkReadOnly) {
-      if (activeWorkReadOnly) showStatus("当前信笺为只读，不能修改链接", "warning");
-      return;
-    }
-    const label = String(linkDialog.text || "");
-    linkDialog.editor.chain().focus().insertContentAt(
-      { from: linkDialog.from, to: linkDialog.to },
-      label ? { type: "text", text: label } : "",
-    ).setTextSelection(linkDialog.from + label.length).run();
-    setLinkDialog(null);
-    showStatus("链接已移除", "success");
-  }, [activeWorkReadOnly, linkDialog, showStatus]);
-
-  const updateDocumentSetting = useCallback((patch) => {
-    const updatedAt = new Date().toISOString();
-    recordTabMutation(activeTabIdRef.current, updatedAt);
-    const nextDocument = {
-      ...documentStateRef.current,
-      ...patch,
-      updatedAt,
-    };
-    documentStateRef.current = nextDocument;
-    setDocumentState(nextDocument);
-  }, [recordTabMutation]);
+  const { handleInsertImage, handleInsertMedia } = useEditorMediaActions(editTarget, showStatus);
+  const { handleOpenLinkDialog, handleEditLinkFromCanvas, linkDialogProps } =
+    useEditorLinkActions(editTarget, showStatus);
 
   const {
-    handleApplyTabTemplate,
     handleCreateUserTemplate,
     handleUpdateUserTemplate,
     handleCreateUserTemplateGroup,
@@ -4025,13 +3000,9 @@ export default function App() {
 
   const aiLayoutPort = useAiLayoutPort({
     activeTabIdRef,
-    aiPreviousSidebarsRef,
-    aiSecondaryPaneLayoutRef,
     applyDocument,
     commitWorkspaceGroups,
-    immersiveSecondaryPaneLayoutRef,
     openTabsRef,
-    previousImmersiveModeRef,
     setActivePane,
     setActiveTabId,
     setLeftSidebarCollapsed,
@@ -4219,7 +3190,6 @@ export default function App() {
 
 
   const {
-    closeResearchSecondaryPane,
     handleLoadIndependentResearchPdf,
     handleLoadIndependentResearchPreview,
     handleOpenIndependentResearchExternal,
@@ -4394,8 +3364,6 @@ export default function App() {
     handleChooseCitationSource,
     handleCloseCitationSourceDialog,
     handleCopyCitationToPublic,
-    handleCreateCitationFromIndependentResearch,
-    handleCreateCitationFromResearch,
     handleDeleteCitationSource,
     handleEditCitationSource,
     handleAttachPublicCitation,
@@ -4420,11 +3388,9 @@ export default function App() {
     setPendingCitationPage,
     setPublicCitationSources,
     setStructureMode,
-    setWorkspaceCitationSources,
     showConfirmDialog,
     showStatus,
     structureWorkEditor,
-    workspaceCitationSources,
   });
 
   const {
@@ -4456,58 +3422,11 @@ export default function App() {
     workspaceRelationships,
   });
 
-  useEffect(() => {
-    aiLayoutPort.transitionImmersiveLayout({
-      activePane,
-      aiMode,
-      immersiveMode,
-    });
-  }, [activePane, aiLayoutPort, aiMode, immersiveMode]);
-
-  const setImmersive = useCallback(async (nextValue) => {
-    const next = Boolean(nextValue);
-    await bridge.setFullscreen?.(next);
-    setImmersiveMode(next);
-  }, []);
-
-  useEffect(() => bridge.onFullscreenChanged?.((payload) => {
-    setImmersiveMode(Boolean(payload?.fullscreen));
-  }), []);
-
-  useEffect(() => {
-    const handleKeyDown = (event) => {
-      if (isGlobalShortcutBlocked(event)) return;
-      if (event.key === "F11") {
-        event.preventDefault();
-        setImmersive(!immersiveMode);
-        return;
-      }
-      if (event.key !== "Escape") return;
-      if (event.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
-      if (window.document.querySelector("[role='dialog'],[role='alertdialog'],.nav-menu-popover,.tree-context-menu,.template-select-popover")) return;
-      if (internalLinkPicker) {
-        event.preventDefault();
-        setInternalLinkPicker(null);
-        return;
-      }
-      const activeSecondary = getActiveWorkspaceView(workspaceGroupsRef.current, WORKSPACE_GROUP_ID.SECONDARY);
-      if (activePane === "right" && activeSecondary?.kind === WORKSPACE_VIEW_KIND.RESEARCH) {
-        event.preventDefault();
-        void handleCloseGroupView(WORKSPACE_GROUP_ID.SECONDARY, activeSecondary.viewId);
-        return;
-      }
-      if (!immersiveMode) return;
-      if (aiMode) {
-        event.preventDefault();
-        void requestExitAiMode();
-        return;
-      }
-      event.preventDefault();
-      setImmersive(false);
-    };
-    window.document.addEventListener("keydown", handleKeyDown, true);
-    return () => window.document.removeEventListener("keydown", handleKeyDown, true);
-  }, [activePane, aiMode, handleCloseGroupView, immersiveMode, internalLinkPicker, requestExitAiMode, setImmersive]);
+  const setImmersive = useImmersiveLifecycle({
+    activePane, workspaceGroupsRef, internalLinkPicker, setInternalLinkPicker,
+    immersiveMode, setImmersiveMode, aiMode, handleCloseGroupView, aiLayoutPort,
+    requestExitAiMode,
+  });
 
   const {
     handleClearAiChat,
@@ -4648,7 +3567,7 @@ export default function App() {
     aiChatInput,
     aiChatMessages,
     aiStatus,
-    applyTitle: handleTitleChange,
+    applyTitle: mainMetadata.onTitleChange,
     createSafetySnapshot: createAiApplySafetySnapshot,
     currentPath,
     editor,
@@ -4848,44 +3767,19 @@ export default function App() {
   const tabTemplateDocument = tabTemplateDialog.targetTabId === activeTabId
     ? documentState
     : (openTabs.find((tab) => tab.id === tabTemplateDialog.targetTabId)?.document || null);
-  const historyTargetTab = historyDialog.open
-    ? openTabs.find((tab) => tab.id === historyDialog.tabId) || null
-    : null;
-  const historyTargetDocument = historyTargetTab?.id === activeTabId
-    ? getSaveDocument()
-    : (historyTargetTab?.id === rightSplitTabId
-      ? getRightSplitSaveDocument()
-      : historyTargetTab?.document);
-  const historyTargetRevision = historyTargetTab
-    ? (documentRevisionPort.readDiskRevision(historyTargetTab.id)
-      || historyTargetTab.diskRevision
-      || null)
-    : null;
-  const documentContextTargetTab = documentContextMenu
-    ? openTabs.find((tab) => tab.id === documentContextMenu.tabId) || null
-    : null;
-  const documentContextTargetView = documentContextMenu
-    ? workspaceGroups[documentContextMenu.groupId]?.views?.find(
-      (view) => view.viewId === documentContextMenu.viewId,
-    ) || null
-    : null;
-  const documentContextMoveTarget = documentContextMenu?.groupId === WORKSPACE_GROUP_ID.SECONDARY
-    ? WORKSPACE_GROUP_ID.PRIMARY
-    : WORKSPACE_GROUP_ID.SECONDARY;
-  const documentContextMoveAllowed = documentContextMoveTarget === WORKSPACE_GROUP_ID.PRIMARY
-    || (
-      workspaceGroups.primary.views.length > 1
-      && (
-        !documentContextMenu?.tabId
-        || getPageViewStateForTab(documentContextMenu.tabId).mode !== PAGE_VIEW_MODES.SPREAD
-      )
-    );
+  const { handleOpenCanvasDocumentContext, documentMenuProps } = useDocumentMenu({
+    openTabs, openTabsRef, setActivePane, workspaceGroups, workspaceGroupsRef, aiMode,
+    mainCanvasRef, rightCanvasRef, editor, rightSplitEditor, getPageViewStateForTab,
+    handleOpenGroupTabTemplate, handleMoveGroupDocument, handleCloseGroupView,
+    handleSetDocumentPageViewMode, handleSetDocumentDisplaySize,
+    handleOpenDocumentHistory, documentContextMenu, setDocumentContextMenu,
+  });
   const researchWebViewSuspended = Boolean(
     webSourceDialog.open
     || webCopyDialog.open
     || confirmDialog
     || promptDialog
-    || linkDialog
+    || linkDialogProps.dialog
     || Boolean(settingsDialog.section)
     || tabTemplateDialog.open
     || helpOpen
@@ -4896,10 +3790,9 @@ export default function App() {
     || citationPicker
     || footnoteDialog.open
     || citationSourceDialog.open
-    || historyDialog.open
+    || historyOpen
     || compositionWorkspaceOpen
-    || emojiPicker.open
-    || Boolean(professionalUi.kind),
+    || elementPanelOpen,
   );
 
   return (
@@ -5269,9 +4162,7 @@ export default function App() {
                 letterTemplates={letterTemplates}
                 printMode={printMode}
                 imageExportMode={imageExportMode}
-                onTitleChange={handleTitleChange}
-                onAuthorChange={handleAuthorChange}
-                onDateChange={handleDateChange}
+                {...mainMetadata}
                 savedSelectionRef={editorSelectionRef}
                 className={[
                   aiMode ? "ai-source-canvas" : "",
@@ -5322,9 +4213,7 @@ export default function App() {
                       letterTemplates={letterTemplates}
                       printMode={printMode}
                       imageExportMode={imageExportMode}
-                      onTitleChange={handleRightSplitTitleChange}
-                      onAuthorChange={handleRightSplitAuthorChange}
-                      onDateChange={handleRightSplitDateChange}
+                      {...rightMetadata}
                       savedSelectionRef={rightSplitSelectionRef}
                       className={activePane === "right" ? "right-split-canvas active-pane" : "right-split-canvas"}
                       onActivate={() => setActivePane("right")}
@@ -5353,7 +4242,6 @@ export default function App() {
                     onOpenExternal={handleOpenIndependentResearchExternal}
                     onShowInFolder={handleShowResearchEntry}
                     onOpenTranslationSettings={() => openAiSettings({ panel: "tasks", taskId: "researchTranslation" })}
-                    onEditSource={handleEditLibrarySource}
                     viewId={activeSecondaryView.viewId}
                     onActivate={() => setActivePane("right")}
                     webViewSuspended={researchWebViewSuspended}
@@ -5367,7 +4255,6 @@ export default function App() {
               {aiOptimizeMode ? (
                 <AiResultPane
                   document={documentState}
-                  letterTemplates={letterTemplates}
                   output={aiOutput}
                   status={aiStatus}
                   error={aiError}
@@ -5385,8 +4272,6 @@ export default function App() {
               {aiChatMode ? (
                 <AiChatPane
                   availableProviders={availableAiProviders}
-                  document={documentState}
-                  letterTemplates={letterTemplates}
                   messages={aiChatMessages}
                   input={aiChatInput}
                   selectedTexts={aiChatSelections}
@@ -5494,12 +4379,7 @@ export default function App() {
         onClose={handleCloseCitationSourceDialog}
         onSubmit={handleSaveCitationSourceDialog}
       />
-      <LinkDialog
-        dialog={linkDialog}
-        onClose={handleCloseLinkDialog}
-        onSubmit={handleSubmitLink}
-        onRemove={handleRemoveLink}
-      />
+      <LinkDialog {...linkDialogProps} />
       <InternalLinkPicker
         picker={internalLinkPicker}
         documents={workspaceRelationships.documents || []}
@@ -5516,104 +4396,11 @@ export default function App() {
         onAddAndSelect={handleAddAndInsertCitationSource}
         onClose={() => setCitationPicker(null)}
       />
-      <DocumentHistoryDialog
-        open={Boolean(historyDialog.open && historyTargetDocument)}
-        bridge={bridge}
-        document={historyTargetDocument}
-        filePath={historyTargetTab?.path || ""}
-        diskRevision={historyTargetRevision}
-        returnFocusRef={historyReturnFocusRef}
-        onClose={() => setHistoryDialog({ open: false, tabId: "" })}
-        onPrepareOperation={handlePrepareDocumentHistoryOperation}
-        onRestored={handleHistoryRestored}
-        showConfirmDialog={showConfirmDialog}
-        onError={(error) => showStatus(
-          `版本历史操作失败：${error?.message || error}`,
-          "warning",
-        )}
-      />
-      <DocumentContextMenu
-        menu={!aiMode && documentContextTargetTab && documentContextTargetView ? documentContextMenu : null}
-        title={documentContextTargetTab?.title || "当前信笺"}
-        pageViewState={documentContextTargetTab
-          ? getPageViewStateForTab(documentContextTargetTab.id)
-          : undefined}
-        pageViewMode={documentContextTargetTab
-          ? getPageViewStateForTab(documentContextTargetTab.id).mode
-          : PAGE_VIEW_MODES.CONTINUOUS}
-        moveTarget={documentContextMoveTarget}
-        moveAllowed={documentContextMoveAllowed}
-        onSetPageViewMode={(mode) => handleSetDocumentPageViewMode(
-          {
-            ...documentContextTargetView,
-            tabId: documentContextTargetTab?.id,
-          },
-          mode,
-          documentContextMenu?.groupId,
-        )}
-        onSetDisplaySize={(displaySize) => handleSetDocumentDisplaySize({
-          ...documentContextTargetView,
-          tabId: documentContextTargetTab?.id,
-        }, displaySize)}
-        onOpenHistory={() => handleOpenDocumentHistory(
-          documentContextTargetTab?.id,
-          documentContextMenu?.groupId === WORKSPACE_GROUP_ID.SECONDARY
-            ? rightSplitEditor?.view?.dom
-            : editor?.view?.dom,
-        )}
-        onOpenTemplate={() => handleOpenGroupTabTemplate(
-          {
-            ...documentContextTargetView,
-            tabId: documentContextTargetTab?.id,
-          },
-          documentContextMenu?.groupId === WORKSPACE_GROUP_ID.SECONDARY
-            ? rightCanvasRef.current
-            : mainCanvasRef.current,
-        )}
-        onMove={() => handleMoveGroupDocument(
-          documentContextTargetView?.viewId,
-          documentContextMoveTarget,
-          null,
-        )}
-        onCloseDocument={() => handleCloseGroupView(
-          documentContextMenu?.groupId,
-          documentContextTargetView?.viewId,
-        )}
-        onDismiss={() => setDocumentContextMenu(null)}
-      />
-      <EmojiPicker
-        open={emojiPicker.open}
-        onSelect={handleSelectEmoji}
-        onRequestClose={() => setEmojiPicker({ open: false, context: null })}
-        returnFocusRef={elementsTriggerRef}
-        editorFocusRef={{
-          current: emojiPicker.context?.editor?.view?.dom || null,
-        }}
-      />
-      <MathInsertDialog
-        open={professionalUi.kind === "math"}
-        editor={professionalUi.editor}
-        initialValue={professionalUi.initialValue}
-        update={
-          professionalUi.updatePosition !== null
-          && Number.isFinite(Number(professionalUi.updatePosition))
-        }
-        updatePosition={professionalUi.updatePosition}
-        onSubmit={handleInsertMathDraft}
-        onClose={closeProfessionalUi}
-      />
-      <MermaidInsertDialog
-        open={professionalUi.kind === "mermaid"}
-        editor={professionalUi.editor}
-        initialValue={professionalUi.initialValue}
-        update={
-          professionalUi.updatePosition !== null
-          && Number.isFinite(Number(professionalUi.updatePosition))
-        }
-        updatePosition={professionalUi.updatePosition}
-        onSubmit={handleInsertMermaidDraft}
-        onClose={closeProfessionalUi}
-      />
+      <DocumentHistoryDialog {...historyProps} />
+      <DocumentContextMenu {...documentMenuProps} />
+      <EmojiPicker {...emojiProps} returnFocusRef={elementsTriggerRef} />
+      <MathInsertDialog {...mathProps} />
+      <MermaidInsertDialog {...mermaidProps} />
       <KnowledgeReferencePopover popover={knowledgeReferencePopover} onClose={closeKnowledgeReferencePopover} />
       <AiModeChooser
         open={aiModeChooserOpen}

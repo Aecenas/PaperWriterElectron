@@ -450,7 +450,7 @@ export async function filterCurrentAutomaticHistoryEntries(
   let checks = 0;
   while (filtered[0]?.kind === "auto" && checks < maxChecks) {
     const candidate = filtered[0];
-    let snapshotDocument = null;
+    let snapshotDocument;
     try {
       snapshotDocument = await readSnapshot(candidate);
     } catch {

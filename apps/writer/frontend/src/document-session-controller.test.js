@@ -555,3 +555,24 @@ test("restore entries retain the activePath-only compatibility fallback", () => 
     },
   ]);
 });
+
+test("an active recovery file restores once as an unsaved draft, including old duplicate sessions", async () => {
+  const recoveryPath = "C:\\recovery\\draft.letterpaper";
+  const recoveryEntry = { path: "", recoveryPath, recoveryId: "draft", temporary: true };
+  for (const tabs of [[], [recoveryEntry], [{ path: recoveryPath }, recoveryEntry]]) {
+    const opened = [];
+    const harness = createControllerHarness({
+      session: { activePath: recoveryPath, tabs },
+      async openDocumentPath(path) {
+        opened.push(path);
+        return { path, recoveryId: "draft", document: createNamedDocument("Draft") };
+      },
+    });
+    const restored = await harness.controller.beginRestore().promise;
+    assert.deepEqual(opened, [recoveryPath]);
+    assert.equal(restored.tabs.length, 1);
+    assert.equal(restored.activeTab.path, "");
+    assert.equal(restored.activeTab.recoveryPath, recoveryPath);
+    assert.equal(restored.activeTab.dirty, true);
+  }
+});

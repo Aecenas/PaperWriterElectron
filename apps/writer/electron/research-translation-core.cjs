@@ -190,7 +190,10 @@ function parseJsonObject(value) {
     try {
       const parsed = JSON.parse(candidate);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
-    } catch {}
+    } catch {
+      // A candidate can be prose. Try the next JSON fragment.
+      continue;
+    }
   }
   return null;
 }

@@ -27,6 +27,20 @@ function createWorkspaceRuntime({
   clearTimeoutFn = clearTimeout,
 }) {
   const workspaceSearchIndexes = new Map();
+  const indexLifetime = new AbortController();
+  const indexTasks = new Set();
+
+  async function runIndexTask(task) {
+    const { signal } = indexLifetime;
+    signal.throwIfAborted();
+    const pending = task({ signal });
+    indexTasks.add(pending);
+    try {
+      return await pending;
+    } finally {
+      indexTasks.delete(pending);
+    }
+  }
   let activeWorkspaceWatcher = null;
   let activeWorkspaceWatchRoot = "";
   let activeWorkspaceWatchTimer = null;
@@ -58,18 +72,27 @@ function createWorkspaceRuntime({
       folderPath,
     );
     const key = workspaceSearchKey(rootPath);
-    let index = workspaceSearchIndexes.get(key);
-    if (!index) {
-      index = createWorkspaceSearchIndex({
+    indexLifetime.signal.throwIfAborted();
+    let entry = workspaceSearchIndexes.get(key);
+    if (!entry) {
+      const index = createWorkspaceSearchIndex({
         rootPath,
         cachePath: workspaceSearchCachePath(rootPath),
       });
-      workspaceSearchIndexes.set(key, index);
-      await index.initialize();
-    } else if (refresh) {
-      await index.refresh();
+      entry = { index, ready: runIndexTask((options) => index.initialize(options)) };
+      workspaceSearchIndexes.set(key, entry);
+      try {
+        await entry.ready;
+      } catch (error) {
+        if (workspaceSearchIndexes.get(key) === entry) workspaceSearchIndexes.delete(key);
+        throw error;
+      }
+    } else {
+      // Concurrent searches must not read the half-built first index.
+      await entry.ready;
+      if (refresh) await runIndexTask((options) => entry.index.refresh(options));
     }
-    return { index, rootPath };
+    return { index: entry.index, rootPath };
   }
 
   async function search(payload = {}) {
@@ -86,13 +109,14 @@ function createWorkspaceRuntime({
     const { index } = await getWorkspaceSearchIndex(folderPath, {
       refresh: Boolean(payload.refresh),
     });
-    return index.search(payload.query, {
+    return runIndexTask(({ signal }) => index.search(payload.query, {
+      signal,
       requestId: String(payload.requestId || randomUUID()).slice(0, 128),
       limit: Math.min(200, Math.max(1, Number(payload.limit) || 100)),
       overrides: Array.isArray(payload.overrides)
         ? payload.overrides.slice(0, 100)
         : [],
-    });
+    }));
   }
 
   async function cancelSearch(folderPath, requestId) {
@@ -103,7 +127,7 @@ function createWorkspaceRuntime({
     return Boolean(
       workspaceSearchIndexes
         .get(workspaceSearchKey(rootPath))
-        ?.cancel(String(requestId)),
+        ?.index.cancel(String(requestId)),
     );
   }
 
@@ -293,7 +317,7 @@ function createWorkspaceRuntime({
             try {
               const { index } = await getWorkspaceSearchIndex(rootPath);
               if (!isCurrentWorkspaceWatch(context)) return;
-              await index.refresh();
+              await runIndexTask((options) => index.refresh(options));
             } catch (error) {
               if (!isCurrentWorkspaceWatch(context)) return;
               await writeDebugLog("workspace:watch:refresh-error", {
@@ -493,7 +517,10 @@ function createWorkspaceRuntime({
   }
 
   function shutdown() {
+    indexLifetime.abort();
     stopWatcher();
+    workspaceSearchIndexes.clear();
+    return Promise.allSettled([...indexTasks]);
   }
 
   const facade = Object.freeze({

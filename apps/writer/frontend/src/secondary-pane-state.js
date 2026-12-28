@@ -1,3 +1,5 @@
+import { normalizeWorkspaceRelativePath } from "./workspace-relative-path.js";
+
 export const SECONDARY_PANE_KIND = Object.freeze({
   NONE: "none",
   DOCUMENT: "document",
@@ -25,7 +27,6 @@ export const EMPTY_SECONDARY_PANE = Object.freeze({ kind: SECONDARY_PANE_KIND.NO
 
 const DEFAULT_VIEWPORT_WIDTH = 1280;
 const MAX_IDENTIFIER_LENGTH = 512;
-const MAX_RELATIVE_PATH_LENGTH = 4096;
 
 function finiteNumber(value, fallback) {
   const number = Number(value);
@@ -41,20 +42,6 @@ function normalizedIdentifier(value) {
   return value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, MAX_IDENTIFIER_LENGTH);
 }
 
-function normalizedRelativePath(value) {
-  if (typeof value !== "string") return "";
-  const source = value
-    .replace(/[\u0000-\u001f\u007f]/g, "")
-    .trim()
-    .replace(/\\/g, "/")
-    .replace(/\/{2,}/g, "/")
-    .slice(0, MAX_RELATIVE_PATH_LENGTH);
-  if (!source || source.startsWith("/") || /^[a-z]:\//i.test(source)) return "";
-  const segments = source.split("/").filter((segment) => segment && segment !== ".");
-  if (!segments.length || segments.some((segment) => segment === "..")) return "";
-  return segments.join("/");
-}
-
 function normalizedDocumentPane(value) {
   const tabId = normalizedIdentifier(value?.tabId);
   return tabId ? { kind: SECONDARY_PANE_KIND.DOCUMENT, tabId } : null;
@@ -65,7 +52,7 @@ function normalizedResearchPane(value) {
   const hasFileTarget = typeof value?.fileRelativePath === "string" && Boolean(value.fileRelativePath.trim());
   const hasSourceTarget = typeof value?.sourceId === "string" && Boolean(value.sourceId.trim());
   if (!libraryId || hasFileTarget === hasSourceTarget) return null;
-  const fileRelativePath = normalizedRelativePath(value?.fileRelativePath);
+  const fileRelativePath = normalizeWorkspaceRelativePath(value?.fileRelativePath);
   const sourceId = normalizedIdentifier(value?.sourceId);
   if ((hasFileTarget && !fileRelativePath) || (hasSourceTarget && !sourceId)) return null;
   return fileRelativePath

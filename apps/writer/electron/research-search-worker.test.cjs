@@ -14,6 +14,31 @@ const {
   runResearchExtractionWorker,
 } = require("./research-search-extractors.cjs");
 
+test("worker startup, early exit and cancellation settle once and detach listeners", async () => {
+  const { EventEmitter } = require("node:events");
+  for (const mode of ["post", "exit", "abort", "result"]) {
+    const controller = new AbortController();
+    let worker;
+    let terminations = 0;
+    class FakeWorker extends EventEmitter {
+      postMessage() {
+        worker = this;
+        if (mode === "post") throw new Error("post failed");
+        if (mode === "exit") this.emit("exit", 0);
+        if (mode === "abort") controller.abort();
+        if (mode === "result") this.emit("message", { type: "result", result: { text: "ok" } });
+        this.emit("exit", 1);
+      }
+      async terminate() { terminations += 1; }
+    }
+    const pending = runResearchExtractionWorker({}, { WorkerApi: FakeWorker, signal: controller.signal });
+    if (mode === "result") assert.deepEqual(await pending, { text: "ok" });
+    else await assert.rejects(pending, mode === "post" ? /post failed/ : mode === "exit" ? /0/ : { name: "AbortError" });
+    assert.equal(terminations, 1);
+    assert.equal(worker.eventNames().length, 0);
+  }
+});
+
 function createPdfFixture({ text = true } = {}) {
   const content = [
     "BT",

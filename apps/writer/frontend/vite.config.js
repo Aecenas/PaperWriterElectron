@@ -1,9 +1,10 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { emojiDatasetPlugin } from "./scripts/emoji-datasets.js";
 
 export default defineConfig({
   base: "./",
-  plugins: [react()],
+  plugins: [react(), emojiDatasetPlugin()],
   worker: {
     format: "es",
   },

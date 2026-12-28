@@ -1,6 +1,8 @@
 const { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain: electronIpcMain, net, protocol, safeStorage, screen, session, shell } = require("electron");
 const { autoUpdater } = require("electron-updater");
+const { createApplicationShutdown } = require("./application-shutdown.cjs");
 const nativeFs = require("node:fs");
+const { discardPartialFile } = require("./temporary-files.cjs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -203,14 +205,13 @@ let rendererCanConfirmClose = false;
 let unresponsiveCloseGuard = null;
 let pendingUpdateInstall = false;
 let downloadGuardInstalled = false;
-let compositionShutdownComplete = false;
-let compositionShutdownPromise = null;
 let removeSpellingContextMenu = null;
 let updateState = createInitialUpdateState(app.getVersion());
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
 
 const documentAssetsRuntime = createDocumentAssetsRuntime({
+  discardPartialFile,
   fs,
   nativeFs,
   path,
@@ -743,7 +744,7 @@ async function finalizeCompositionDocument({
     }
   }
 
-  let targetPath = "";
+  let targetPath;
   if (outputPath) {
     const requested = isSupportedDocument(outputPath)
       ? outputPath
@@ -1462,42 +1463,22 @@ app.whenReady().then(async () => {
   app.quit();
 });
 
-app.on("before-quit", (event) => {
-  if (!compositionShutdownComplete) {
-    event.preventDefault();
-    if (!compositionShutdownPromise) {
-      compositionShutdownPromise = Promise.allSettled([
-        compositionRuntime.abortAll(),
-        offlineDictionaryRuntime.stop(),
-      ])
-        .finally(() => {
-          compositionShutdownComplete = true;
-          app.quit();
-        });
-    }
-    return;
-  }
-  workspaceRuntime.shutdown();
-  researchRuntime.shutdown();
-  aiRuntime.abortAll();
-  aiCollaborationRuntime.abortAll();
-  const storageShutdown = documentStorageRuntime.shutdown();
-  if (storageShutdown.pending) {
-    event.preventDefault();
-    if (!storageShutdown.started) return;
-    storageShutdown.promise.finally(() => {
-      app.quit();
-    });
-    return;
-  }
-  const assetShutdown = documentAssetsRuntime.shutdown();
-  if (!assetShutdown.pending) return;
-  event.preventDefault();
-  if (!assetShutdown.started) return;
-  assetShutdown.promise.finally(() => {
-    app.quit();
-  });
-});
+app.on("before-quit", createApplicationShutdown({
+  stopServices: {
+    composition: () => compositionRuntime.abortAll(),
+    dictionary: () => offlineDictionaryRuntime.stop(),
+  },
+  stopBackground: {
+    workspace: () => workspaceRuntime.shutdown(),
+    research: () => researchRuntime.shutdown(),
+    ai: () => aiRuntime.abortAll(),
+    collaboration: () => aiCollaborationRuntime.abortAll(),
+  },
+  shutdownStorage: () => documentStorageRuntime.shutdown(),
+  shutdownAssets: () => documentAssetsRuntime.shutdown(),
+  onFailure: (service) => writeAiDebugLog("shutdown:failed", { service }),
+  resumeQuit: () => app.quit(),
+}));
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {

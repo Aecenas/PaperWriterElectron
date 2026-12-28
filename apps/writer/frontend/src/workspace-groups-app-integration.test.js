@@ -47,7 +47,7 @@ test("App composes durable writes through one persistence controller boundary", 
   );
   assert.match(appSource, /title: "这个文件尚未保存"/);
   assert.match(appSource, /confirmWindowClose: \(\{ dirtyTabs \}\) => showConfirmDialog\(\{/);
-  assert.match(appSource, /title: dirtyTabs\.length > 1 \? `\$\{dirtyTabs\.length\} 篇信笺尚未保存` : "当前信笺尚未保存"/);
+  assert.match(appSource, /dirtyTabs\[0\]\.id[\s\S]*?"当前信笺尚未保存"[\s\S]*?篇信笺尚未保存/);
   assert.match(appSource, /resolveSaveConflict: \(\{ result \}\) => showConfirmDialog\(\{/);
   assert.match(appSource, /title: "磁盘上的信笺已被其他程序修改"/);
   assert.match(appSource, /groupSnapshot\.rightSplitTabId\s*!== documentSnapshot\.activeTabId/);
@@ -66,13 +66,13 @@ test("App composes file-workspace actions and lifecycle through the public contr
     appSource,
     /from "\.\/controllers\/workspace-file-controller\.js"/,
   );
+  assert.match(appSource, /refreshFolder: workspaceFileNavigationPort\.refreshFolder/);
   const actionMappings = [
     ["handleNew", "workspaceFileOpenPort.newDocument"],
     ["handleOpen", "workspaceFileOpenPort.openDocument"],
     ["handleImportDocument", "workspaceFileOpenPort.importDocument"],
     ["handleOpenFolder", "workspaceFileNavigationPort.chooseFolder"],
     ["handleOpenFolderPath", "workspaceFileNavigationPort.navigateFolder"],
-    ["refreshFolder", "workspaceFileNavigationPort.refreshFolder"],
     ["handleOpenFolderFile", "workspaceFileOpenPort.openDocumentPath"],
     ["handleCreateFolderInTree", "workspaceFileMutationPort.createFolder"],
     ["handleCreateDocumentInTree", "workspaceFileMutationPort.createDocument"],
@@ -149,8 +149,7 @@ test("App composes file-workspace actions and lifecycle through the public contr
 });
 
 test("global shortcuts resolve the focused group and route PDF search", () => {
-  assert.match(appSource, /key === "w"[\s\S]*handleCloseGroupView\(focusedGroupId, focusedView\.viewId\)/);
-  assert.match(appSource, /focusedResearch[\s\S]*new CustomEvent\("paper-pdf-find"\)/);
+  assert.match(appSource, /useWorkspaceShortcuts\(\{[\s\S]*handleCloseGroupView/);
   assert.match(persistenceControllerSource, /当前活动标签是资料；请先切回信笺再保存/);
   assert.match(pdfSource, /addEventListener\("paper-pdf-find", openPdfSearch\)/);
 });
@@ -186,7 +185,7 @@ test("Elements footnote command opens the multiline footnote dialog before any d
 
 test("AI and immersive layouts retain complete group state without closing tabs", () => {
   assert.match(appSource, /useAiLayoutPort\(\{/);
-  assert.match(appSource, /aiLayoutPort\.transitionImmersiveLayout\(\{/);
+  assert.match(appSource, /useImmersiveLifecycle\(\{/);
   assert.match(aiLayoutPortSource, /workspaceGroups: workspaceGroupsRef\.current/);
   assert.match(aiLayoutPortSource, /snapshotLiveTabs\(\{ includeEditorJson: true \}\)/);
   assert.match(aiLayoutPortSource, /commitWorkspaceGroups\(savedLayout\.workspaceGroups\)/);
@@ -212,7 +211,7 @@ test("relationship data is invalidated and reloaded when the active document con
 });
 
 test("a second primary document can create the secondary group from the single-pane tab menu", () => {
-  const singlePaneBranch = appSource.match(/\) : \(\s*<GroupTabStrip[\s\S]*?\n\s*<\/GroupTabStrip>|\) : \(\s*<GroupTabStrip[\s\S]*?\n\s*\/\>/)?.[0] || "";
+  const singlePaneBranch = appSource.match(/\) : \(\s*<GroupTabStrip[\s\S]*?\n\s*<\/GroupTabStrip>|\) : \(\s*<GroupTabStrip[\s\S]*?\n\s*\/>/)?.[0] || "";
   assert.match(singlePaneBranch, /canMoveDocument=\{\(view, targetGroupId\) => \(/);
   assert.match(singlePaneBranch, /workspaceGroups\.primary\.views\.length > 1/);
   assert.match(singlePaneBranch, /targetGroupId !== WORKSPACE_GROUP_ID\.SECONDARY/);

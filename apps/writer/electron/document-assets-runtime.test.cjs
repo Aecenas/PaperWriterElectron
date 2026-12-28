@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { discardPartialFile } = require("./temporary-files.cjs");
 const fsPromises = require("node:fs/promises");
 const path = require("node:path");
 const test = require("node:test");
@@ -153,6 +154,7 @@ function createHarness(options = {}) {
   const fs = {
     async mkdir(...args) {
       calls.mkdir.push(args);
+      if (options.failCacheDirectory && args[0].endsWith("document-assets")) throw new Error("disk full");
     },
     async readFile(filePath) {
       calls.readFiles.push(filePath);
@@ -179,6 +181,7 @@ function createHarness(options = {}) {
     },
   };
   const runtime = createDocumentAssetsRuntime({
+    discardPartialFile,
     fs,
     nativeFs: {
       createReadStream() {
@@ -429,6 +432,19 @@ test("registers an authenticated staged protocol surface with unchanged response
   await shutdown.promise;
   assert.equal(harness.calls.cleanupCurrent, 1);
   assert.equal(harness.calls.clearedTimers.length, 1);
+});
+
+test("a failed cache directory setup leaves no extraction slot reserved", async () => {
+  const harness = createHarness({ failCacheDirectory: true });
+  await harness.runtime.initialize();
+  const handler = harness.protocolHandlers.get(ASSET_PROTOCOL);
+  const response = await handler({
+    method: "HEAD", url: linkedAssetUrl(harness.runtime), headers: new Headers(),
+  });
+  assert.notEqual(response.status, 200);
+  assert.equal(harness.calls.pipeline, 0);
+  assert.equal(harness.calls.limiterReleases, harness.calls.limiterAcquires.length);
+  await harness.runtime.shutdown().promise;
 });
 
 test("shutdown waits for pending extraction before staged cleanup and cache disposal", async () => {

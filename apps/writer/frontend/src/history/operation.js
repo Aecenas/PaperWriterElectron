@@ -47,10 +47,7 @@ export async function prepareDocumentHistoryOperation({
     );
     let savedDiskRevision = null;
     if (wasDirty) {
-      const result = await persistenceController.flushDirtyWorkspaceTabs({
-        idleOnly: false,
-        tabIds: [targetTabId],
-      });
+      const result = await barrier.flushDirtyTabs();
       savedDiskRevision = result?.writtenRevisions?.[targetTabId] || null;
       targetTab = readTargetTab(documentStorePort, targetTabId);
       const saveCommitted = Boolean(

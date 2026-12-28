@@ -11,6 +11,20 @@ function registerDocumentOutputIpcHandlers({
   fs,
   path,
 }) {
+  async function createPageImageDirectory(parentPath, safeName) {
+    await fs.mkdir(parentPath, { recursive: true });
+    for (let number = 1; ; number += 1) {
+      const name = number === 1 ? safeName : `${safeName} (${number})`;
+      const directory = path.join(parentPath, name);
+      try {
+        await fs.mkdir(directory);
+        return directory;
+      } catch (error) {
+        if (error?.code !== "EEXIST") throw error;
+      }
+    }
+  }
+
   ipcMain.handle("document:pick-export-path", async (
     _event,
     format,
@@ -131,28 +145,29 @@ function registerDocumentOutputIpcHandlers({
       return { canceled: true };
     }
 
-    const outputDir = consumeExportTarget(destination.path, "images");
+    const parentDir = consumeExportTarget(destination.path, "images");
     sendExportProgress(event, {
       format: "images",
       percent: 8,
       message: `正在准备 ${rects.length} 张分页图片…`,
     });
-    await fs.mkdir(outputDir, { recursive: true });
     const mainWindow = getMainWindow();
     const debuggerApi = mainWindow.webContents.debugger;
     let attachedHere = false;
+    let outputDir = "";
+    const files = [];
     try {
       if (!debuggerApi.isAttached()) {
         debuggerApi.attach("1.3");
         attachedHere = true;
       }
       await debuggerApi.sendCommand("Page.enable");
+      outputDir = await createPageImageDirectory(parentDir, safeName);
       sendExportProgress(event, {
         format: "images",
         percent: 14,
         message: "已准备图像渲染环境",
       });
-      const files = [];
       for (let index = 0; index < rects.length; index += 1) {
         const rect = rects[index];
         const capture = await debuggerApi.sendCommand("Page.captureScreenshot", {
@@ -191,6 +206,12 @@ function registerDocumentOutputIpcHandlers({
         files,
         count: files.length,
       };
+    } catch (error) {
+      if (!files.length) throw error;
+      throw new Error(
+        `分页图片导出未完成，已写入 ${files.length} 页，共 ${rects.length} 页。目录为 ${outputDir}。${error?.message || error}`,
+        { cause: error },
+      );
     } finally {
       if (attachedHere && debuggerApi.isAttached()) {
         debuggerApi.detach();

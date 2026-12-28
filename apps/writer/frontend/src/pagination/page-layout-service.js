@@ -127,7 +127,7 @@ export function buildPageMap({
   );
   const stride = metrics.width + metrics.gap;
   const geometryCount = Math.max(1, Math.ceil((scrollWidth + metrics.gap) / stride));
-  const mappedCount = Math.max(1, ...positions.map((entry) => entry.pageIndex + 1));
+  const mappedCount = positions.reduce((count, entry) => Math.max(count, entry.pageIndex + 1), 1);
   const pageCount = Math.max(geometryCount, mappedCount);
   const pageIndexAtPosition = (position) => {
     const coords = safeCoordsAtPos(editor, position);
@@ -135,12 +135,15 @@ export function buildPageMap({
     const exact = positions.findLast((entry) => entry.position <= position);
     return exact?.pageIndex || 0;
   };
+  // Reuse geometry only during this layout pass. Live lookups must remeasure.
+  const measured = new Map(positions.map(({ position, pageIndex }) => [position, pageIndex]));
   const firstPositionAtPage = (targetPageIndex) => {
     let low = 0;
     let high = doc.content.size;
     while (low < high) {
       const middle = Math.floor((low + high) / 2);
-      if (pageIndexAtPosition(middle) >= targetPageIndex) high = middle;
+      if (!measured.has(middle)) measured.set(middle, pageIndexAtPosition(middle));
+      if (measured.get(middle) >= targetPageIndex) high = middle;
       else low = middle + 1;
     }
     return low;
@@ -156,6 +159,7 @@ export function buildPageMap({
       targetPageIndex: pageIndex,
     });
   });
+  measured.clear();
   const pages = Array.from({ length: pageCount }, (_item, pageIndex) => {
     const from = pageStarts[pageIndex] ?? 0;
     const to = pageStarts[pageIndex + 1] ?? doc.content.size;
@@ -192,12 +196,11 @@ export function markOversizeBlocks(root, metrics = A4_PAGE_METRICS) {
   const { height } = getA4ContentMetrics(metrics);
   const oversize = [];
   [...editorElement.children].forEach((element) => {
-    const elementHeight = Number(element.getBoundingClientRect?.().height) || 0;
     const isAtomic = element.matches?.(
       "h1, h2, h3, h4, figure, pre, .paper-block-math, .paper-mermaid, "
         + "[data-type='block-math'], [data-type='paper-mermaid']",
     ) === true;
-    const isOversize = isAtomic && elementHeight > height;
+    const isOversize = isAtomic && Number(element.getBoundingClientRect?.().height) > height;
     element.classList?.toggle?.("paper-oversize-block", isOversize);
     if (isOversize) {
       if (element.getAttribute?.("data-page-oversize-kind") !== "block") {
@@ -258,27 +261,41 @@ function waitForMermaidRenders(root, signal, timeoutMs = 20_000) {
   });
 }
 
-export async function waitForPageLayoutResources(root, signal) {
-  const fonts = globalThis.document?.fonts;
-  if (fonts?.ready) {
-    await Promise.race([
-      fonts.ready.catch(() => undefined),
-      new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true })),
-    ]);
+async function waitUnlessAborted(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return;
+  let finish;
+  const abort = new Promise((resolve) => { finish = resolve; });
+  signal.addEventListener("abort", finish, { once: true });
+  try {
+    await Promise.race([promise, abort]);
+  } finally {
+    signal.removeEventListener("abort", finish);
   }
+}
+
+export async function waitForPageLayoutResources(root, signal) {
+  if (signal?.aborted) return;
+  const fonts = globalThis.document?.fonts;
+  if (fonts?.ready) await waitUnlessAborted(fonts.ready.catch(() => undefined), signal);
   if (signal?.aborted) return;
   const media = [...(root?.querySelectorAll?.("img") || [])];
   await Promise.all(media.map(async (image) => {
     if (image.complete) {
       try {
-        await image.decode?.();
+        await waitUnlessAborted(image.decode?.(), signal);
       } catch {
         // Broken media still participates in layout through its fallback box.
       }
       return;
     }
     await new Promise((resolve) => {
-      const done = () => resolve();
+      const done = () => {
+        image.removeEventListener?.("load", done);
+        image.removeEventListener?.("error", done);
+        signal?.removeEventListener("abort", done);
+        resolve();
+      };
       image.addEventListener("load", done, { once: true });
       image.addEventListener("error", done, { once: true });
       signal?.addEventListener("abort", done, { once: true });

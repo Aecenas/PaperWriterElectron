@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createEditorMediaActions } from "./controllers/editor-media.js";
+import { createDocumentRuntimeKernel } from "./document-workspace/document-runtime-kernel.js";
+import { createDocumentEditorSession, createMetadataActions } from "./document-workspace/editor-session.js";
 import {
   captureDocumentWorkspaceSnapshot,
   createPaneEditorHydrator,
@@ -419,20 +422,25 @@ test("a newer pane hydration generation prevents an older queued run from landin
   });
 
   const firstRun = hydrator.hydrate({
+    tabId: "a",
     html: "<p>A</p>",
     selectionState: { from: 1, to: 1 },
     comments: ["A"],
     scrollState: { top: 10, left: 0 },
   });
   const secondRun = hydrator.hydrate({
+    tabId: "b",
     html: "<p>B</p>",
     selectionState: { from: 2, to: 2 },
     comments: ["B"],
     scrollState: { top: 20, left: 0 },
   });
   assert.ok(secondRun > firstRun);
+  assert.equal(hydrator.hasContentFor("b"), false);
 
   scheduler.flushFrame();
+  assert.equal(hydrator.hasContentFor("b"), true);
+  assert.equal(hydrator.hasContentFor("a"), false);
   assert.deepEqual(events, [
     ["replace", "<p>B</p>"],
     ["selection", { from: 2, to: 2 }],
@@ -451,42 +459,202 @@ test("a newer pane hydration generation prevents an older queued run from landin
   assert.equal(hydrator.isApplying(), false);
 });
 
-test("App composes editor serialization, snapshots, and right-pane hydration through the runtime leaf", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const source = await readFile(new URL("./App.jsx", import.meta.url), "utf8");
+function createSessionHarness() {
+  const scheduler = createSchedulerHarness();
+  const runtime = createDocumentRuntimeKernel();
+  const events = [];
+  const tabs = ["a", "b", "c"].map((id) => {
+    runtime.tabRuntimePort.register(id, { recoveryRevision: 0 });
+    return {
+      id, dirty: false, recoveryRevision: 0, path: id + ".letterpaper",
+      document: { title: id, html: "<p>" + id + "</p>" },
+      selectionState: { from: 1, to: 2 }, scrollState: { top: 28, left: 0 },
+    };
+  });
+  const state = {
+    activeTabId: "a", currentPath: tabs[0].path, dirty: false, document: tabs[0].document, tabs,
+  };
+  const group = { rightSplitTabId: "b" };
+  const commit = (key) => (value) => {
+    state[key] = typeof value === "function" ? value(state[key]) : value;
+    events.push(["commit", key]);
+  };
+  const pane = (side) => ({
+    readHtml() { events.push([side, "html"]); return "<p>live " + side + "</p>"; },
+    readEditorJson() { events.push([side, "json"]); return { type: "doc", side }; },
+    readScrollState() { events.push([side, "scroll"]); return { top: 48 }; },
+    readSelectionState() { events.push([side, "selection"]); return { from: 4, to: 6 }; },
+    replaceContentWithoutHistory(value) {
+      events.push([side, "replace", value]);
+      if (value?.invalid) throw new Error("bad cache");
+    },
+    setCommentVisibility(hidden) { events.push([side, "visibility", hidden]); },
+    restoreScrollState(value) { events.push([side, "restore-scroll", value]); },
+    restoreSelectionWithoutHistory(value) { events.push([side, "restore-selection", value]); },
+  });
+  const session = createDocumentEditorSession({
+    documentStorePort: {
+      read: () => state,
+      commitDirty: commit("dirty"),
+      commitOpenTabs: commit("tabs"),
+      commitDocumentState: commit("document"),
+      commitCurrentPath: commit("currentPath"),
+    },
+    groupStorePort: { read: () => group },
+    runtime,
+    scheduler: { ...scheduler.port, now: () => 100 },
+    mainPane: { ...pane("main"), restoreSelectionWithoutHistory: undefined },
+    rightPane: pane("right"),
+    readTemplates: () => undefined,
+    debugLog: (event, details) => events.push(["log", event, details]),
+  });
+  return { events, state, group, runtime, scheduler, session };
+}
 
-  assert.match(source, /captureDocumentWorkspaceSnapshot/);
-  assert.match(source, /createPaneEditorHydrator/);
-  assert.match(source, /serializePaneDocument/);
+test("a delayed picker cannot write across tab switches or reloads of the same tab", async () => {
+  for (const side of ["main", "right"]) {
+    const { session, state, group, scheduler } = createSessionHarness();
+    const tabId = side === "main" ? "a" : "b";
+    session.restoreRightTab("b");
+    scheduler.flushFrame();
+    scheduler.flushDeferred();
+    const writes = [];
+    const chain = {
+      focus: () => chain,
+      setImage: (value) => { writes.push(value.src); return chain; },
+      insertContent: (value) => { writes.push(value.attrs.src); return chain; },
+      run() {},
+    };
+    const image = "data:image/png;base64,YQ==";
+    const video = "data:video/mp4;base64,Yg==";
+    const actions = createEditorMediaActions({
+      activeWorkEditor: { chain: () => chain },
+      activeWorkReadOnly: false,
+      captureTarget: () => session.captureEditTarget(side, tabId),
+      showStatus: (_text, level) => assert.equal(level, "success"),
+      pickerBridge: {
+        pickImage: async () => ({ src: image }),
+        pickVideo: async () => ({ src: video }),
+      },
+    });
+    const normal = actions.handleInsertImage();
+    session.onEditorUpdate(side, {});
+    await normal;
+    await actions.handleInsertMedia("video");
+    assert.deepEqual(writes, [image, video]);
+    const pending = actions.handleInsertImage();
+    if (side === "main") state.activeTabId = "c";
+    else group.rightSplitTabId = "c";
+    await pending;
+    state.activeTabId = "a";
+    group.rightSplitTabId = "b";
+    const loading = actions.handleInsertMedia("video");
+    if (side === "main") session.applyDocument(state.document);
+    else session.restoreRightTab(tabId);
+    scheduler.flushFrame();
+    await loading;
+    assert.deepEqual(writes, [image, video]);
+  }
+});
 
-  const snapshotStart = source.indexOf("const snapshotLiveTabs");
-  const snapshotEnd = source.indexOf("const openSearch", snapshotStart);
-  const snapshotSource = source.slice(snapshotStart, snapshotEnd);
-  assert.ok(snapshotStart > 0 && snapshotEnd > snapshotStart);
-  assert.match(snapshotSource, /return captureDocumentWorkspaceSnapshot\(\{/);
-  assert.match(snapshotSource, /revisionPort: documentRevisionPort/);
+test("both editors ignore derived transactions and typing never serializes a pane or replaces a document", () => {
+  const { session, state, scheduler, events, runtime } = createSessionHarness();
+  session.restoreRightTab("b");
+  scheduler.flushFrame();
+  scheduler.flushDeferred();
+  events.length = 0;
+  for (const side of ["main", "right"]) {
+    for (const meta of ["paperKnowledgeDerived", "paperStructuredDerived"]) {
+      session.onEditorUpdate(side, { getMeta: (key) => key === meta });
+    }
+  }
+  assert.deepEqual(events, []);
+  for (const side of ["main", "right"]) {
+    session.onEditorUpdate(side, {});
+    session.onEditorUpdate(side, {});
+  }
+  assert.deepEqual(events, [["commit", "dirty"], ["commit", "tabs"], ["commit", "tabs"]]);
+  assert.equal(runtime.tabRuntimePort.readEditorSource("a"), "main");
+  assert.equal(runtime.tabRuntimePort.readEditorSource("b"), "right");
+  assert.deepEqual(state.tabs.map((tab) => tab.recoveryRevision), [null, null, 0]);
+  const snapshot = session.snapshotLiveTabs();
+  assert.deepEqual(snapshot.map((tab) => tab.snapshotRevision), [2, 2, 0]);
+  assert.deepEqual(snapshot.map((tab) => tab.dirty), [true, true, false]);
+  assert.equal(events.some(([, kind]) => kind === "json"), false);
+});
 
-  const mainSaveStart = source.indexOf("const getSaveDocument = useCallback");
-  const rightSaveStart = source.indexOf("const getRightSplitSaveDocument = useCallback", mainSaveStart);
-  const saveEnd = source.indexOf("useEffect(() =>", rightSaveStart);
-  assert.ok(mainSaveStart > 0 && rightSaveStart > mainSaveStart && saveEnd > rightSaveStart);
-  assert.match(source.slice(mainSaveStart, rightSaveStart), /return serializePaneDocument\(\{/);
-  assert.match(source.slice(rightSaveStart, saveEnd), /return serializePaneDocument\(\{/);
+test("pending switches block all stale pane reads, including JSON, scroll and selections", () => {
+  const { session, state, group, events, scheduler } = createSessionHarness();
+  session.restoreRightTab("b");
+  scheduler.flushFrame();
+  scheduler.flushDeferred();
+  events.length = 0;
+  state.activeTabId = "c";
+  group.rightSplitTabId = "a";
+  session.applyDocument(state.tabs[2].document, state.tabs[2].path, true);
+  session.restoreRightTab("a");
+  session.onEditorUpdate("main", {});
+  session.onEditorUpdate("right", {});
+  assert.equal(session.getSaveDocument().html, "<p>c</p>");
+  assert.equal(session.getRightSplitSaveDocument().html, "<p>a</p>");
+  const snapshot = session.snapshotLiveTabs({ includeEditorJson: true });
+  assert.deepEqual(snapshot.map((tab) => tab.snapshotRevision), [0, 0, 0]);
+  assert.equal(snapshot[2].dirty, true);
+  assert.equal(snapshot[2].path, "c.letterpaper");
+  assert.ok(events.every(([kind]) => kind === "commit"));
 
-  const hydrateStart = source.indexOf("if (!rightSplitEditor || !rightSplitTabId)");
-  const hydrateEnd = source.indexOf("currentPathRef.current = currentPath", hydrateStart);
-  const hydrateSource = source.slice(hydrateStart, hydrateEnd);
-  assert.ok(hydrateStart > 0 && hydrateEnd > hydrateStart);
-  assert.match(hydrateSource, /if \(!splitDocument\) \{\s*return;\s*\}/);
-  assert.match(hydrateSource, /rightPaneEditorHydrator\.hydrate\(\{/);
-  assert.match(hydrateSource, /\}, \[rightSplitEditor, rightSplitTabId\]\);/);
+  scheduler.flushFrame();
+  assert.equal(session.getSaveDocument().html, "<p>live main</p>");
+  assert.equal(session.getRightSplitSaveDocument().html, "<p>live right</p>");
+  const live = session.snapshotLiveTabs({ includeEditorJson: true });
+  assert.equal(live[0].editorJson.side, "right");
+  assert.equal(live[2].editorJson.side, "main");
+  assert.deepEqual(live[0].selectionState, { from: 4, to: 6 });
+  assert.deepEqual(live[0].scrollState, { top: 48 });
+  scheduler.flushFrame();
+  assert.deepEqual(events.filter(([side, op]) => side === "right" && op.startsWith("restore")), [
+    ["right", "restore-selection", state.tabs[0].selectionState],
+    ["right", "restore-scroll", state.tabs[0].scrollState],
+  ]);
+});
 
-  const rightOptionsStart = source.indexOf("const rightEditorOptions");
-  const rightOptionsEnd = source.indexOf("const rightSplitTab", rightOptionsStart);
-  assert.match(
-    source.slice(rightOptionsStart, rightOptionsEnd),
-    /rightPaneEditorHydrator\.isApplying\(\)/,
-  );
-  assert.doesNotMatch(source, /rightSplitApplyingRef|rightSplitApplyRunRef/);
-  assert.doesNotMatch(snapshotSource, /snapshotTabsWithRevisions/);
+test("a superseded main frame cannot replace content or restore scroll, and HTML fallback retains diagnostics", () => {
+  const { session, scheduler, state, events } = createSessionHarness();
+  session.applyDocument(state.tabs[0].document, "a", false, { scrollState: { top: 55 } });
+  state.activeTabId = "c";
+  const options = { scrollState: { top: 99 }, editorJson: { invalid: true } };
+  session.applyDocument(state.tabs[2].document, "c", false, options, true);
+  scheduler.flushFrame();
+  scheduler.flushFrame();
+  assert.deepEqual(events.filter(([side]) => side === "main"), [
+    ["main", "replace", options.editorJson],
+    ["main", "replace", "<p>c</p>"],
+    ["main", "visibility", true],
+    ["main", "restore-scroll", options.scrollState],
+  ]);
+  const logs = events.filter(([type]) => type === "log");
+  assert.equal(logs[0][2].message, "bad cache");
+  assert.equal(logs[1][2].contentSource, "html-fallback");
+  assert.equal(logs[1][2].path, "c");
+});
+
+test("metadata actions respect both read-only gates, length limits and the current target", () => {
+  const { session, state, events, group, runtime } = createSessionHarness();
+  for (const side of ["main", "right"]) {
+    const locked = createMetadataActions(session, side, true);
+    locked.onTitleChange("denied");
+    locked.onAuthorChange("denied");
+    locked.onDateChange("denied");
+  }
+  assert.deepEqual(events, []);
+  const main = createMetadataActions(session, "main", false);
+  const right = createMetadataActions(session, "right", false);
+  main.onTitleChange("甲".repeat(210));
+  right.onAuthorChange("乙".repeat(43));
+  group.rightSplitTabId = "c";
+  right.onDateChange("丙".repeat(45));
+  assert.equal(state.document.title, "甲".repeat(200));
+  assert.equal(state.tabs[1].document.author, "乙".repeat(40));
+  assert.equal(state.tabs[2].document.displayDate, "丙".repeat(40));
+  assert.deepEqual(state.tabs.map(({ id }) => runtime.revisionPort.readLiveRevision(id)), [1, 1, 1]);
 });

@@ -50,8 +50,9 @@ function registerDocumentOpenIpcHandlers({
         await transaction.loadPaperDocumentSnapshot(targetPath);
       const expectedRevision = sourceSnapshot.diskRevision;
       const sourceDocument = sourceSnapshot.document;
+      const rawDocument = sourceSnapshot.rawDocument;
       if (
-        Number(sourceSnapshot.rawDocument?.version || 1)
+        Number(rawDocument?.version || 1)
           > documentSchemaVersion
         || sourceDocument._readOnlyFutureSchema
       ) {
@@ -60,7 +61,7 @@ function registerDocumentOpenIpcHandlers({
         );
       }
       const previousId = normalizeDocumentId(
-        sourceDocument.documentId,
+        rawDocument?.documentId,
       );
       if (previousId && !force) {
         return {
@@ -72,13 +73,15 @@ function registerDocumentOpenIpcHandlers({
         };
       }
       const migrationBackupPath =
-        Number(sourceDocument.version || 1)
+        Number(rawDocument?.version || 1)
           < documentSchemaVersion
           ? await transaction.preservePreV2MigrationBackup(
             targetPath,
           )
           : "";
-      const documentId = randomUUID();
+      const documentId = force
+        ? randomUUID()
+        : normalizeDocumentId(sourceDocument.documentId) || randomUUID();
       const nextDocument = {
         ...sourceDocument,
         version: documentSchemaVersion,

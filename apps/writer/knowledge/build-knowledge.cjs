@@ -139,7 +139,7 @@ function loadDetailEntries() {
     try {
       metadata = JSON.parse(match[1].trim());
     } catch (error) {
-      throw new Error(`AI 知识段元数据不是有效 JSON：${error.message}`);
+      throw new Error(`AI 知识段元数据不是有效 JSON：${error.message}`, { cause: error });
     }
     entries.push({
       id: `detail:${String(metadata.id || "").trim()}`,
@@ -190,7 +190,7 @@ function validateEntries(entries) {
       }
     }
     const publicContent = [entry.title, ...(entry.keywords || []), entry.body].join("\n");
-    if (/[A-Za-z]:\\Users\\|\/Users\/|-----BEGIN [A-Z ]+PRIVATE KEY-----|(?:api[_ -]?key|secret|token)\s*[:=]\s*[A-Za-z0-9_\-]{16,}/i.test(publicContent)) {
+    if (/[A-Za-z]:\\Users\\|\/Users\/|-----BEGIN [A-Z ]+PRIVATE KEY-----|(?:api[_ -]?key|secret|token)\s*[:=]\s*[A-Za-z0-9_-]{16,}/i.test(publicContent)) {
       throw new Error(`知识段包含本机路径或敏感材料：${entry.id}`);
     }
   }

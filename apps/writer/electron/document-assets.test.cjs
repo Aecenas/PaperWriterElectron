@@ -63,6 +63,21 @@ test("stages the original bytes and keeps them readable after the source is dele
   }
 });
 
+test("staging leaves another pending copy intact on a temporary name collision", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperwriter-stage-busy-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "input.gif");
+  await fs.writeFile(source, "incoming");
+  const store = createStagedAssetStore({
+    rootDir: path.join(root, "sessions"), sessionId: SESSION_A, createToken: () => SESSION_B,
+  });
+  await store.initialize();
+  const existing = path.join(store.sessionDir, SESSION_B + ".tmp");
+  await fs.writeFile(existing, "pending");
+  await assert.rejects(store.stage(source), { code: "EEXIST" });
+  assert.equal(await fs.readFile(existing, "utf8"), "pending");
+});
+
 test("removes partial temporary and final files when staging copy fails", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperwriter-assets-copy-failure-test-"));
   const source = path.join(root, "source.gif");

@@ -60,7 +60,10 @@ function createHarness(options = {}) {
         footnotes: [],
         citationSources: [],
       },
-      rawDocument: { version: 2 },
+      rawDocument: {
+        version: 2,
+        documentId: "33333333-3333-4333-8333-333333333333",
+      },
       diskRevision: { sha256: "a".repeat(64), size: 42, mtimeMs: 123 },
     },
   };
@@ -312,12 +315,12 @@ test("identity regeneration upgrades legacy metadata and revision-checks the sav
   const harness = createHarness({
     snapshot: {
       document: {
-        version: 1,
+        version: 2,
         documentId: "33333333-3333-4333-8333-333333333333",
         footnotes: "invalid",
         citationSources: [{ id: "source-1" }],
       },
-      rawDocument: { version: 1 },
+      rawDocument: { version: 1, documentId: "33333333-3333-4333-8333-333333333333" },
       diskRevision: revision,
     },
     resolvedPath: "C:\\authorized\\legacy.paperdoc",
@@ -357,6 +360,28 @@ test("identity regeneration upgrades legacy metadata and revision-checks the sav
     },
     migrationBackupPath: "C:\\backups\\legacy-v1.paperdoc",
   });
+});
+
+test("identity regeneration persists the normalized identity when the archive had no ID", async () => {
+  const harness = createHarness({
+    snapshot: {
+      document: { version: 2, documentId: "33333333-3333-4333-8333-333333333333" },
+      rawDocument: { version: 1 },
+      diskRevision: { sha256: "e".repeat(64), size: 50, mtimeMs: 75 },
+    },
+    migrationBackupPath: "C:\\backups\\pre-v2.letterpaper",
+  });
+  const regenerate = harness.handlers.get("document:regenerate-identity");
+  const first = await regenerate({}, "C:\\workspace\\draft.paperdoc");
+  assert.equal(first.changed, true);
+  assert.equal(first.documentId, harness.state.snapshot.document.documentId);
+  assert.equal(first.document.derivedFrom, "");
+  assert.equal(harness.calls.preserveBackups.length, 1);
+  harness.state.snapshot.rawDocument = first.document;
+  const second = await regenerate({}, "C:\\workspace\\draft.paperdoc");
+  assert.equal(second.changed, false);
+  assert.equal(second.documentId, first.documentId);
+  assert.equal(harness.calls.saveDocuments.length, 1);
 });
 
 test("identity regeneration refuses future schemas before backup or mutation", async () => {

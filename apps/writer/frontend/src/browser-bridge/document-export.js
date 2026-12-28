@@ -150,12 +150,15 @@ function createBrowserEditableExport(documentValue = {}, format = "html") {
 function downloadBrowserBlob(content, type, fileName) {
   const blob = new Blob([content], { type });
   const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  link.rel = "noopener";
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    link.rel = "noopener";
+    link.click();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
 }
 
 export {

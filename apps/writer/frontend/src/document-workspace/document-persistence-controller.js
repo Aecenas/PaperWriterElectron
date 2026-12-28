@@ -25,6 +25,7 @@ import {
   workspaceDocumentView,
 } from "./model.js";
 import { normalizeSessionDiskRevision } from "./revisions.js";
+import { EMPTY_RECOVERY, recoveryAfterManualSave } from "./recovery-state.js";
 
 export const RECOVERY_AUTOSAVE_INTERVAL_MS = 30_000;
 export const WORKSPACE_FLUSH_INTERVAL_MS = 30_000;
@@ -55,6 +56,8 @@ function normalizeTabIds(tabIds) {
 export function createDocumentPersistenceRuntimeState() {
   return {
     pendingTabCloses: new Set(),
+    diskMutationLeases: new Map(),
+    manualSaveCaptures: new Map(),
     persistenceErrorAt: 0,
     recoveryAutosaveRunning: false,
   };
@@ -131,6 +134,8 @@ export function createDocumentPersistenceController({
   }
 
   const pendingTabCloses = runtimeState.pendingTabCloses;
+  const diskMutationLeases = runtimeState.diskMutationLeases;
+  const manualSaveCaptures = runtimeState.manualSaveCaptures;
   let lifecycleCleanup = null;
 
   const show = (message, tone) => notificationPort.show(message, tone);
@@ -141,6 +146,11 @@ export function createDocumentPersistenceController({
   const readGroups = () => groupStorePort.read();
   const commitTabs = (tabs) => documentStorePort.commitOpenTabs(tabs);
   const snapshotTabs = (options) => snapshotPort.snapshot(options);
+  const hasPendingTabMutation = (tabId, allowedLease) => {
+    if (pendingTabCloses.has(tabId)) return true;
+    const leases = diskMutationLeases.get(tabId);
+    return Boolean(leases?.size && (leases.size > 1 || !leases.has(allowedLease)));
+  };
 
   const markTabExternal = (tabId) => {
     const nextTabs = readDocuments().tabs.map((tab) => (
@@ -166,23 +176,129 @@ export function createDocumentPersistenceController({
   const diskMutationBarrierPort = Object.freeze({
     async acquire(tabIds) {
       const ids = normalizeTabIds(tabIds);
-      ids.forEach((tabId) => pendingTabCloses.add(tabId));
+      const lease = Symbol();
+      for (const tabId of ids) {
+        const leases = diskMutationLeases.get(tabId) || new Set();
+        leases.add(lease);
+        diskMutationLeases.set(tabId, leases);
+      }
       await Promise.all(ids.map((tabId) => saveQueuePort.wait(tabId)));
       let released = false;
       return Object.freeze({
+        flushDirtyTabs() {
+          if (released || !ids.length) throw new Error("文档写入屏障已失效");
+          return flushDirtyWorkspaceTabs({ tabIds: ids }, lease);
+        },
         release() {
           if (released) return false;
           released = true;
-          ids.forEach((tabId) => pendingTabCloses.delete(tabId));
+          for (const tabId of ids) {
+            const leases = diskMutationLeases.get(tabId);
+            leases.delete(lease);
+            if (!leases.size) diskMutationLeases.delete(tabId);
+          }
           return true;
         },
         tabIds: Object.freeze(ids),
       });
     },
     hasPending(tabId) {
-      return pendingTabCloses.has(String(tabId || ""));
+      return hasPendingTabMutation(String(tabId || ""));
     },
   });
+
+  const reloadConflict = async (targetTab, revision, recoveryIdToDelete) => {
+    const reloadIsStale = () => {
+      if (revisionPort.readLiveRevision(targetTab.id) === revision) return false;
+      show("重新载入期间文档又有修改，已保留当前编辑；请重新保存后再处理冲突", "warning");
+      return true;
+    };
+    if (reloadIsStale()) return { status: "changed" };
+    const reloaded = await documentIoPort.openDocumentPath(
+      targetTab.path,
+    );
+    if (reloadIsStale()) return { status: "changed" };
+    if (reloaded?.canceled || !reloaded?.document) {
+      show(`重新载入失败：${reloaded?.error || "无法读取磁盘版本"}；已保留当前编辑`, "warning");
+      return { status: "reload-failed" };
+    }
+
+    // Pending saves captured before reload must not write discarded edits.
+    for (const capture of manualSaveCaptures.get(targetTab.id) || []) {
+      capture.invalidated = true;
+    }
+    revisionPort.commitDiskRevision(
+      targetTab.id,
+      reloaded.diskRevision,
+    );
+    dirtyPort.markClean(targetTab.id);
+    dirtyPort.commitRecoveryRevision(targetTab.id, null);
+    const normalizedReload = normalizeDocument(
+      reloaded.document,
+      letterTemplates,
+    );
+    const nextTabs = readDocuments().tabs.map((tab) => (
+      tab.id === targetTab.id
+        ? {
+            ...tab,
+            document: normalizedReload,
+            title: normalizedReload.title || "未命名信笺",
+            editorJson: null,
+            editorJsonBytes: 0,
+            dirty: false,
+            diskRevision: reloaded.diskRevision,
+            ...EMPTY_RECOVERY,
+            externalChanged: false,
+            readOnly: Boolean(reloaded.readOnly),
+          }
+        : tab
+    ));
+    commitTabs(nextTabs);
+    if (targetTab.id === readDocuments().activeTabId) {
+      applicationPort.applyDocument(
+        normalizedReload,
+        targetTab.path,
+        false,
+      );
+    } else if (targetTab.id === readGroups().rightSplitTabId) {
+      applicationPort.applyRightDocument?.(targetTab.id, normalizedReload);
+    }
+    await deleteRecoveryBestEffort(
+      documentIoPort.deleteTempDocument,
+      recoveryIdToDelete,
+    );
+    show(
+      "已重新载入磁盘版本；内存稿保留在冲突副本中",
+      "success",
+    );
+    return { status: "reloaded" };
+  };
+
+  const compareConflict = async (targetTab) => {
+    const diskResult = await documentIoPort.openDocumentPath(
+      targetTab.path,
+    );
+    if (diskResult?.canceled || !diskResult?.document || !applicationPort.openConflictComparison) {
+      show(`打开对照失败：${diskResult?.error || "无法读取磁盘版本"}；已保留当前编辑`, "warning");
+      return { status: "comparison-failed" };
+    }
+    applicationPort.openConflictComparison({
+      document: {
+        ...diskResult.document,
+        title: `${
+          diskResult.document.title
+          || targetTab.title
+          || "未命名信笺"
+        }（磁盘版本对照）`,
+      },
+      targetTab,
+    });
+    show(
+      "已在只读视图中打开磁盘版本；右侧保留当前内存稿，冲突副本也已写入磁盘",
+      "success",
+    );
+    return { status: "comparison-opened" };
+  };
 
   const save = async (saveAs) => {
     try {
@@ -195,13 +311,10 @@ export function createDocumentPersistenceController({
       if (!targetTab) return { status: "missing-target" };
       if (
         sessionStatePort.isClosePending()
-        || pendingTabCloses.has(targetTab.id)
+        || hasPendingTabMutation(targetTab.id)
       ) {
         return { status: "pending-close" };
       }
-      const recoveryIdToDelete = targetTab.recoveryPath
-        ? recoveryTabId(targetTab)
-        : "";
       const nextDocument = applicationPort.captureSaveDocument(
         saveContext,
       );
@@ -210,328 +323,244 @@ export function createDocumentPersistenceController({
         show("此信笺使用未来格式，当前版本只能只读打开", "warning");
         return { status: "read-only" };
       }
-
       const revision = revisionPort.readLiveRevision(targetTab.id);
-      const previousDocumentKey = documentRuntimeKey(
-        targetTab.path,
-        targetTab.id,
-      );
-      const reservedPaths = readDocuments().tabs
-        .filter((tab) => tab.id !== targetTab.id && tab.path)
-        .map((tab) => tab.path);
-      const expectedRevision = revisionPort.readDiskRevision(targetTab.id)
-        || targetTab.diskRevision
-        || null;
-      let result = await queueTabSave(targetTab.id, () => (
-        documentIoPort.saveDocument(
-          nextDocument,
-          targetTab.path,
-          saveAs,
-          reservedPaths,
-          expectedRevision,
-        )
-      ));
-
-      if (result?.conflict) {
-        markTabExternal(targetTab.id);
-        const decision = await dialogPort.resolveSaveConflict({
-          result,
-          tab: targetTab,
-        });
-        if (decision === "overwrite") {
-          result = await queueTabSave(
-            targetTab.id,
-            () => documentIoPort.saveDocument(
-              nextDocument,
-              targetTab.path,
-              false,
-              reservedPaths,
-              result.actualRevision,
-              { conflictAction: "overwrite" },
-            ),
-          );
-          if (result?.conflict) {
-            markTabExternal(targetTab.id);
-            show(
-              "确认覆盖期间又检测到新的外部版本；未覆盖磁盘，并再次保留了本机冲突副本",
-              "warning",
-            );
-            return { status: "conflict-again" };
-          }
-        } else if (decision === "reload") {
-          const reloadIsStale = () => {
-            if (revisionPort.readLiveRevision(targetTab.id) === revision) return false;
-            show("重新载入期间文档又有修改，已保留当前编辑；请重新保存后再处理冲突", "warning");
-            return true;
-          };
-          if (reloadIsStale()) return { status: "changed" };
-          const reloaded = await documentIoPort.openDocumentPath(
-            targetTab.path,
-          );
-          if (reloadIsStale()) return { status: "changed" };
-          if (reloaded?.canceled || !reloaded?.document) {
-            show(`重新载入失败：${reloaded?.error || "无法读取磁盘版本"}；已保留当前编辑`, "warning");
-            return { status: "reload-failed" };
-          }
-          if (!reloaded?.canceled && reloaded?.document) {
-            revisionPort.commitDiskRevision(
-              targetTab.id,
-              reloaded.diskRevision,
-            );
-            dirtyPort.markClean(targetTab.id);
-            dirtyPort.commitRecoveryRevision(targetTab.id, null);
-            const normalizedReload = normalizeDocument(
-              reloaded.document,
-              letterTemplates,
-            );
-            const nextTabs = readDocuments().tabs.map((tab) => (
-              tab.id === targetTab.id
-                ? {
-                    ...tab,
-                    document: normalizedReload,
-                    dirty: false,
-                    diskRevision: reloaded.diskRevision,
-                    recoveryPath: "",
-                    recoveryId: "",
-                    recoverySourcePath: "",
-                    recoveryBaseRevision: null,
-                    recoveryRevision: null,
-                    recoveredTemporary: false,
-                    externalChanged: false,
-                    readOnly: Boolean(reloaded.readOnly),
-                  }
-                : tab
-            ));
-            commitTabs(nextTabs);
-            if (targetTab.id === readDocuments().activeTabId) {
-              applicationPort.applyDocument(
-                normalizedReload,
-                targetTab.path,
-                false,
-              );
-            }
-            await deleteRecoveryBestEffort(
-              documentIoPort.deleteTempDocument,
-              recoveryIdToDelete,
-            );
-          }
-          show(
-            "已重新载入磁盘版本；内存稿保留在冲突副本中",
-            "success",
-          );
-          return { status: "reloaded" };
-        } else if (decision === "compare") {
-          const diskResult = await documentIoPort.openDocumentPath(
-            targetTab.path,
-          );
-          if (!diskResult?.canceled && diskResult?.document) {
-            applicationPort.openConflictComparison?.({
-              document: {
-                ...diskResult.document,
-                title: `${
-                  diskResult.document.title
-                  || targetTab.title
-                  || "未命名信笺"
-                }（磁盘版本对照）`,
-              },
-              targetTab,
-            });
-          }
-          show(
-            "已在只读视图中打开磁盘版本；右侧保留当前内存稿，冲突副本也已写入磁盘",
-            "success",
-          );
-          return { status: "comparison-opened" };
-        } else {
-          show("两个版本都已保留，正文未被覆盖", "warning");
-          return { status: "conflict-preserved" };
-        }
-      }
-
-      if (result?.canceled) return { status: "canceled" };
-      if (!result?.path) {
-        throw new Error("保存完成后没有返回文件路径");
-      }
-
-      const unchanged = (
-        revisionPort.readLiveRevision(targetTab.id) === revision
-      );
-      const savedDocument = normalizeDocument(
-        result.document || nextDocument,
-        letterTemplates,
-      );
-      if (result.diskRevision) {
-        revisionPort.commitDiskRevision(
-          targetTab.id,
-          result.diskRevision,
-        );
-      }
-      applicationPort.migrateDocumentRuntimeKey?.(
-        previousDocumentKey,
-        documentRuntimeKey(result.path, targetTab.id),
-      );
-
-      const latestSnapshot = unchanged
-        ? readDocuments().tabs
-        : snapshotTabs({ includeEditorJson: true });
-      const latestTargetTab = latestSnapshot.find(
-        (tab) => tab.id === targetTab.id,
-      ) || targetTab;
-      const livePersistedDocument = unchanged
-        ? savedDocument
-        : mergePersistedDocumentIdentity(
-            latestTargetTab.document || nextDocument,
-            savedDocument,
-          );
-      let recoveryWrite = null;
-      let recoveryWriteError = null;
-      if (unchanged) {
-        dirtyPort.markClean(targetTab.id);
-        dirtyPort.commitRecoveryRevision(targetTab.id, null);
-      } else {
-        try {
-          recoveryWrite = await queueTabSave(
-            targetTab.id,
-            () => documentIoPort.saveTempDocument?.(
-              livePersistedDocument,
-              recoveryTabId(latestTargetTab),
-            ),
-          );
-          if (recoveryWrite?.canceled || !recoveryWrite?.path) {
-            throw new Error("恢复缓存未生成文件");
-          }
-        } catch (error) {
-          recoveryWriteError = error;
-        }
-      }
-
-      const commitSnapshot = unchanged
-        ? latestSnapshot
-        : snapshotTabs({ includeEditorJson: true });
-      const commitTargetTab = commitSnapshot.find(
-        (tab) => tab.id === targetTab.id,
-      ) || latestTargetTab;
-      const committedLiveDocument = unchanged
-        ? livePersistedDocument
-        : mergePersistedDocumentIdentity(
-            commitTargetTab.document || livePersistedDocument,
-            savedDocument,
-          );
-      const nextTabs = commitSnapshot.map((tab) => (
-        tab.id === targetTab.id
-          ? {
-              ...tab,
-              path: result.path,
-              recoveryPath: unchanged
-                ? ""
-                : (recoveryWrite?.path || tab.recoveryPath || ""),
-              recoveryId: unchanged
-                ? ""
-                : (
-                  recoveryWrite?.recoveryId
-                  || tab.recoveryId
-                  || recoveryTabId(tab)
-                ),
-              recoverySourcePath: unchanged
-                ? ""
-                : (
-                  recoveryWrite?.path
-                    ? result.path
-                    : tab.recoverySourcePath || ""
-                ),
-              recoveryBaseRevision: unchanged
-                ? null
-                : (
-                  recoveryWrite?.path
-                    ? normalizeSessionDiskRevision(result.diskRevision)
-                    : tab.recoveryBaseRevision || null
-                ),
-              recoveryRevision: unchanged
-                ? null
-                : (
-                  recoveryWrite?.path
-                    ? latestTargetTab.snapshotRevision
-                    : tab.recoveryRevision
-                ),
-              recoveredTemporary: unchanged
-                ? false
-                : Boolean(recoveryWrite?.path || tab.recoveryPath),
-              title: committedLiveDocument.title,
-              document: committedLiveDocument,
-              diskRevision: result.diskRevision || tab.diskRevision,
-              externalChanged: false,
-              dirty: !unchanged,
-            }
-          : tab
-      ));
-      commitTabs(nextTabs);
-      const committedTargetRuntime = nextTabs.find(
-        (tab) => tab.id === targetTab.id,
-      );
-      dirtyPort.commitRecoveryRevision(
-        targetTab.id,
-        committedTargetRuntime?.recoveryRevision,
-      );
-      if (targetTab.id === readDocuments().activeTabId) {
-        documentStorePort.commitCurrentPath(result.path);
-        documentStorePort.commitDirty(!unchanged);
-        documentStorePort.commitDocumentState(committedLiveDocument);
-      }
-      const activeId = readDocuments().activeTabId;
-      const activeSessionTab = nextTabs.find(
-        (tab) => tab.id === activeId,
-      ) || nextTabs[0];
-      sessionStatePort.commitSessionPatch({
-        activePath: activeSessionTab?.path
-          || activeSessionTab?.recoveryPath
-          || "",
-        tabs: summarizeSessionTabs(nextTabs),
-      });
-      applicationPort.refreshFolder?.();
-
-      const recoveryCleaned = unchanged
-        ? await deleteRecoveryBestEffort(
-            documentIoPort.deleteTempDocument,
-            recoveryIdToDelete,
-          )
-        : true;
-      if (unchanged && !recoveryCleaned) {
-        show("文档已保存，但旧恢复文件清理失败", "warning");
-      } else if (!unchanged && recoveryWriteError) {
-        show(
-          `已写入点击保存时的版本，但后续编辑写入恢复缓存失败：${
-            recoveryWriteError?.message || "稍后将重试"
-          }`,
-          "warning",
-        );
-      } else if (!unchanged) {
-        show(
-          "已写入点击保存时的版本；保存期间的新编辑已写入恢复缓存",
-          "success",
-        );
-      } else {
-        show(
-          saveContext.isRightSplit
-            ? "右分屏信笺已保存"
-            : "文档已保存",
-          "success",
-        );
-      }
-      return {
-        status: unchanged ? "saved" : "saved-with-newer-edits",
-        tab: committedTargetRuntime,
+      const capture = {
+        capturedTab: targetTab,
+        capturedDocument: nextDocument,
+        revision,
+        saveAs,
+        isRightSplit: saveContext.isRightSplit,
+        invalidated: false,
       };
+      const captures = manualSaveCaptures.get(targetTab.id) || new Set();
+      captures.add(capture);
+      manualSaveCaptures.set(targetTab.id, captures);
+      try {
+        return await queueTabSave(targetTab.id, () => (
+          capture.invalidated ? { status: "superseded" } : persistCapturedSave(capture)
+        ));
+      } finally {
+        captures.delete(capture);
+        if (!captures.size) manualSaveCaptures.delete(targetTab.id);
+      }
     } catch (error) {
       show(error?.message || "文档保存失败", "warning");
       return { error, status: "failed" };
     }
   };
 
+  const persistCapturedSave = async ({
+    capturedTab,
+    capturedDocument,
+    revision,
+    saveAs,
+    isRightSplit,
+  }) => {
+    const targetTab = readDocuments().tabs.find((tab) => tab.id === capturedTab.id);
+    if (!targetTab) return { status: "missing-target" };
+    if (targetTab.readOnly) return { status: "read-only" };
+    const recoveryIdToDelete = targetTab.recoveryPath ? recoveryTabId(targetTab) : "";
+    const nextDocument = targetTab.document?.documentId !== capturedTab.document?.documentId
+      ? mergePersistedDocumentIdentity(capturedDocument, targetTab.document)
+      : capturedDocument;
+    const previousDocumentKey = documentRuntimeKey(
+      targetTab.path,
+      targetTab.id,
+    );
+    const reservedPaths = readDocuments().tabs
+      .filter((tab) => tab.id !== targetTab.id && tab.path)
+      .map((tab) => tab.path);
+    const expectedRevision = revisionPort.readDiskRevision(targetTab.id)
+      || targetTab.diskRevision
+      || null;
+    let result = await documentIoPort.saveDocument(
+      nextDocument,
+      targetTab.path,
+      saveAs,
+      reservedPaths,
+      expectedRevision,
+    );
+
+    if (result?.conflict) {
+      markTabExternal(targetTab.id);
+      const decision = await dialogPort.resolveSaveConflict({
+        result,
+        tab: targetTab,
+      });
+      if (decision === "overwrite") {
+        result = await documentIoPort.saveDocument(
+          nextDocument,
+          targetTab.path,
+          false,
+          reservedPaths,
+          result.actualRevision,
+          { conflictAction: "overwrite" },
+        );
+        if (result?.conflict) {
+          markTabExternal(targetTab.id);
+          show(
+            "确认覆盖期间又检测到新的外部版本；未覆盖磁盘，并再次保留了本机冲突副本",
+            "warning",
+          );
+          return { status: "conflict-again" };
+        }
+      } else if (decision === "reload") {
+        return reloadConflict(targetTab, revision, recoveryIdToDelete);
+      } else if (decision === "compare") {
+        return compareConflict(targetTab);
+      } else {
+        show("两个版本都已保留，正文未被覆盖", "warning");
+        return { status: "conflict-preserved" };
+      }
+    }
+
+    if (result?.canceled) return { status: "canceled" };
+    if (!result?.path) {
+      throw new Error("保存完成后没有返回文件路径");
+    }
+
+    const unchanged = (
+      revisionPort.readLiveRevision(targetTab.id) === revision
+    );
+    const savedDocument = normalizeDocument(
+      result.document || nextDocument,
+      letterTemplates,
+    );
+    if (result.diskRevision) {
+      revisionPort.commitDiskRevision(
+        targetTab.id,
+        result.diskRevision,
+      );
+    }
+    applicationPort.migrateDocumentRuntimeKey?.(
+      previousDocumentKey,
+      documentRuntimeKey(result.path, targetTab.id),
+    );
+
+    const latestSnapshot = unchanged
+      ? readDocuments().tabs
+      : snapshotTabs({ includeEditorJson: true });
+    const latestTargetTab = latestSnapshot.find(
+      (tab) => tab.id === targetTab.id,
+    ) || targetTab;
+    const livePersistedDocument = unchanged
+      ? savedDocument
+      : mergePersistedDocumentIdentity(
+          latestTargetTab.document || nextDocument,
+          savedDocument,
+        );
+    let recoveryWrite = null;
+    let recoveryWriteError = null;
+    if (unchanged) {
+      dirtyPort.markClean(targetTab.id);
+      dirtyPort.commitRecoveryRevision(targetTab.id, null);
+    } else {
+      try {
+        recoveryWrite = await documentIoPort.saveTempDocument?.(
+          livePersistedDocument,
+          recoveryTabId(latestTargetTab),
+        );
+        if (recoveryWrite?.canceled || !recoveryWrite?.path) {
+          throw new Error("恢复缓存未生成文件");
+        }
+      } catch (error) {
+        recoveryWriteError = error;
+      }
+    }
+
+    const commitSnapshot = unchanged
+      ? latestSnapshot
+      : snapshotTabs({ includeEditorJson: true });
+    const commitTargetTab = commitSnapshot.find(
+      (tab) => tab.id === targetTab.id,
+    ) || latestTargetTab;
+    const committedLiveDocument = unchanged
+      ? livePersistedDocument
+      : mergePersistedDocumentIdentity(
+          commitTargetTab.document || livePersistedDocument,
+          savedDocument,
+        );
+    const nextTabs = commitSnapshot.map((tab) => (
+      tab.id === targetTab.id
+        ? {
+            ...tab,
+            path: result.path,
+            ...recoveryAfterManualSave(tab, {
+              unchanged, result, recoveryWrite,
+              recoveryRevision: latestTargetTab.snapshotRevision,
+            }),
+            title: committedLiveDocument.title,
+            document: committedLiveDocument,
+            diskRevision: result.diskRevision || tab.diskRevision,
+            externalChanged: false,
+            dirty: !unchanged,
+          }
+        : tab
+    ));
+    commitTabs(nextTabs);
+    const committedTargetRuntime = nextTabs.find(
+      (tab) => tab.id === targetTab.id,
+    );
+    dirtyPort.commitRecoveryRevision(
+      targetTab.id,
+      committedTargetRuntime?.recoveryRevision,
+    );
+    if (targetTab.id === readDocuments().activeTabId) {
+      documentStorePort.commitCurrentPath(result.path);
+      documentStorePort.commitDirty(!unchanged);
+      documentStorePort.commitDocumentState(committedLiveDocument);
+    }
+    const activeId = readDocuments().activeTabId;
+    const activeSessionTab = nextTabs.find(
+      (tab) => tab.id === activeId,
+    ) || nextTabs[0];
+    sessionStatePort.commitSessionPatch({
+      activePath: activeSessionTab?.path
+        || activeSessionTab?.recoveryPath
+        || "",
+      tabs: summarizeSessionTabs(nextTabs),
+    });
+    applicationPort.refreshFolder?.();
+
+    const recoveryCleaned = unchanged
+      ? await deleteRecoveryBestEffort(
+          documentIoPort.deleteTempDocument,
+          recoveryIdToDelete,
+        )
+      : true;
+    if (unchanged && !recoveryCleaned) {
+      show("文档已保存，但旧恢复文件清理失败", "warning");
+    } else if (!unchanged && recoveryWriteError) {
+      show(
+        `已写入点击保存时的版本，但后续编辑写入恢复缓存失败：${
+          recoveryWriteError?.message || "稍后将重试"
+        }`,
+        "warning",
+      );
+    } else if (!unchanged) {
+      show(
+        "已写入点击保存时的版本；保存期间的新编辑已写入恢复缓存",
+        "success",
+      );
+    } else {
+      show(
+        isRightSplit
+          ? "右分屏信笺已保存"
+          : "文档已保存",
+        "success",
+      );
+    }
+    return {
+      status: unchanged ? "saved" : "saved-with-newer-edits",
+      tab: committedTargetRuntime,
+    };
+  };
+
   const closeTab = async (tabId) => {
     const normalizedTabId = String(tabId || "");
     if (
       !normalizedTabId
-      || pendingTabCloses.has(normalizedTabId)
+      || hasPendingTabMutation(normalizedTabId)
     ) {
       return { status: "pending" };
     }
@@ -544,18 +573,6 @@ export function createDocumentPersistenceController({
       );
       if (!closingTab) return { status: "missing" };
 
-      const groupsBeforeClose = readGroups().groups;
-      const location = findWorkspaceView(
-        groupsBeforeClose,
-        normalizedTabId,
-      );
-      const currentActiveTabId = readDocuments().activeTabId;
-      const isActive = location?.groupId === WORKSPACE_GROUP_ID.SECONDARY
-        ? (
-          groupsBeforeClose.secondary.activeViewId
-            === location.view.viewId
-        )
-        : normalizedTabId === currentActiveTabId;
       if (closingTab.dirty) {
         const promptedRevision = revisionPort.readLiveRevision(
           normalizedTabId,
@@ -581,16 +598,16 @@ export function createDocumentPersistenceController({
         if (!closingTab) return { status: "missing" };
       }
 
-      if (closingTab.recoveryPath) {
-        try {
-          await documentIoPort.deleteTempDocument?.(
-            recoveryTabId(closingTab),
-          );
-        } catch {
-          // Closing remains best effort when recovery cleanup fails.
-        }
-      }
-
+      const cleanupRecovery = () => deleteRecoveryBestEffort(
+        documentIoPort.deleteTempDocument,
+        closingTab.recoveryPath ? recoveryTabId(closingTab) : "",
+      );
+      const groupsBeforeClose = readGroups().groups;
+      const location = findWorkspaceView(groupsBeforeClose, normalizedTabId);
+      const currentActiveTabId = readDocuments().activeTabId;
+      const isActive = location?.groupId === WORKSPACE_GROUP_ID.SECONDARY
+        ? groupsBeforeClose.secondary.activeViewId === location.view.viewId
+        : normalizedTabId === currentActiveTabId;
       const remaining = snapshot.filter(
         (tab) => tab.id !== normalizedTabId,
       );
@@ -615,6 +632,7 @@ export function createDocumentPersistenceController({
           { scrollState: nextTab.scrollState },
         );
         tabRuntimePort.release(normalizedTabId);
+        await cleanupRecovery();
         return { status: "closed", replacementTab: nextTab };
       }
 
@@ -667,6 +685,7 @@ export function createDocumentPersistenceController({
       if (
         location?.groupId === WORKSPACE_GROUP_ID.PRIMARY
         && nextPrimaryTab
+        && nextPrimaryTab.id !== currentActiveTabId
       ) {
         documentStorePort.commitActiveTabId(nextPrimaryTab.id);
         applicationPort.applyDocument(
@@ -699,6 +718,7 @@ export function createDocumentPersistenceController({
           groupStorePort.commitActivePane("right");
         }
       }
+      await cleanupRecovery();
       return { status: "closed" };
     } finally {
       pendingTabCloses.delete(normalizedTabId);
@@ -741,15 +761,15 @@ export function createDocumentPersistenceController({
         }
 
         if (decision === "discard") {
-          const latestSnapshot = snapshotTabs();
-          const changedWhileConfirming = latestSnapshot.some((tab) => (
+          const changedWhileConfirming = (tabs) => tabs.some((tab) => (
             tab.dirty
             && (
               !promptedRevisions.has(tab.id)
               || tab.snapshotRevision !== promptedRevisions.get(tab.id)
             )
           ));
-          if (changedWhileConfirming) {
+          const latestSnapshot = snapshotTabs();
+          if (changedWhileConfirming(latestSnapshot)) {
             show(
               "关闭确认期间文档又有修改，请再次确认",
               "warning",
@@ -760,28 +780,38 @@ export function createDocumentPersistenceController({
           const latestDirtyTabs = latestSnapshot.filter(
             (tab) => tab.dirty,
           );
-          await Promise.allSettled(
-            latestDirtyTabs
-              .filter((tab) => tab.recoveryPath)
-              .map((tab) => documentIoPort.deleteTempDocument?.(
-                recoveryTabId(tab),
-              )),
-          );
+          const recoveries = latestDirtyTabs.filter((tab) => tab.recoveryPath);
+          const cleanup = recoveries.length ? await Promise.allSettled(
+            recoveries.map(async (tab) => documentIoPort.deleteTempDocument?.(recoveryTabId(tab))),
+          ) : [];
+          const afterCleanup = recoveries.length ? snapshotTabs() : latestSnapshot;
+          if (changedWhileConfirming(afterCleanup)) {
+            // A canceled close must not advertise a deleted recovery as current.
+            const removed = new Map();
+            cleanup.forEach((result, index) => {
+              if (result.status !== "fulfilled" || result.value?.ok === false) return;
+              const tab = recoveries[index];
+              removed.set(tab.id, tab.recoveryPath);
+            });
+            commitTabs(readDocuments().tabs.map((tab) => {
+              if (!tab.recoveryPath || removed.get(tab.id) !== tab.recoveryPath) return tab;
+              dirtyPort.commitRecoveryRevision(tab.id, null);
+              return { ...tab, recoveryPath: "", recoveryRevision: null, recoveredTemporary: false };
+            }));
+            show("关闭确认期间文档又有修改，请再次确认", "warning");
+            await closeCanceled();
+            return { status: "changed" };
+          }
           const discardedIds = new Set(
             latestDirtyTabs
               .filter((tab) => !tab.path)
               .map((tab) => tab.id),
           );
-          finalTabs = latestSnapshot.filter(
+          finalTabs = afterCleanup.filter(
             (tab) => !discardedIds.has(tab.id),
           ).map((tab) => tab.dirty ? {
             ...tab,
-            recoveryPath: "",
-            recoveryId: "",
-            recoverySourcePath: "",
-            recoveryBaseRevision: null,
-            recoveryRevision: null,
-            recoveredTemporary: false,
+            ...EMPTY_RECOVERY,
           } : tab);
         }
 
@@ -934,6 +964,7 @@ export function createDocumentPersistenceController({
       for (const tab of dirtyTabs) {
         if (
           saveQueuePort.hasPending(tab.id)
+          || hasPendingTabMutation(tab.id)
           || !snapshotRevisionIsCurrent(tab, revisionPort)
         ) {
           continue;
@@ -1014,7 +1045,7 @@ export function createDocumentPersistenceController({
   const flushDirtyWorkspaceTabs = async ({
     idleOnly = false,
     tabIds = [],
-  } = {}) => {
+  } = {}, allowedLease) => {
     if (sessionStatePort.isClosePending()) {
       return { status: "gated" };
     }
@@ -1043,6 +1074,8 @@ export function createDocumentPersistenceController({
     for (const tab of candidates) {
       if (
         saveQueuePort.hasPending(tab.id)
+        || sessionStatePort.isClosePending()
+        || hasPendingTabMutation(tab.id, allowedLease)
         || !snapshotRevisionIsCurrent(tab, revisionPort)
       ) {
         continue;
@@ -1083,12 +1116,7 @@ export function createDocumentPersistenceController({
                 ...item,
                 document: result.document || tab.document,
                 diskRevision: result.diskRevision,
-                recoveryPath: "",
-                recoveryId: "",
-                recoverySourcePath: "",
-                recoveryBaseRevision: null,
-                recoveryRevision: null,
-                recoveredTemporary: false,
+                ...EMPTY_RECOVERY,
                 dirty: false,
                 externalChanged: false,
               }
@@ -1180,7 +1208,9 @@ export function createDocumentPersistenceController({
     diskMutationBarrierPort,
     flushDirtyWorkspaceTabs,
     readLifecycleState: () => Object.freeze({
-      pendingTabCloseIds: Object.freeze([...pendingTabCloses]),
+      pendingTabCloseIds: Object.freeze(normalizeTabIds([
+        ...pendingTabCloses, ...diskMutationLeases.keys(),
+      ])),
       recoveryAutosaveRunning: runtimeState.recoveryAutosaveRunning,
       sessionClosePending: sessionStatePort.isClosePending(),
     }),

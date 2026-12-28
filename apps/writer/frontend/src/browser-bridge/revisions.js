@@ -3,7 +3,7 @@ import { readJson, writeJson } from "./storage.js";
 async function browserDiskRevision(documentValue) {
   const serialized = JSON.stringify(documentValue ?? null);
   const bytes = new TextEncoder().encode(serialized);
-  let sha256 = "";
+  let sha256;
   if (globalThis.crypto?.subtle) {
     const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
     sha256 = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");

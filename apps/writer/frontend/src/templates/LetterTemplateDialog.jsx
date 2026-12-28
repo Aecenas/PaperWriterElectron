@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { dialogFocusableElements } from "../ui-interactions.js";
 import {
   ArrowLeft,
   X,
@@ -388,8 +389,8 @@ export function LetterTemplateDialog({
       rect,
     };
     session.handleMove = (moveEvent) => handleGroupPointerMove(moveEvent);
-    session.handleUp = (upEvent) => finishGroupPointerInteraction(upEvent);
-    session.handleCancel = (cancelEvent) => finishGroupPointerInteraction(cancelEvent, true);
+    session.handleUp = finishGroupPointerInteraction;
+    session.handleCancel = finishGroupPointerInteraction;
     session.handleBlur = () => teardownGroupPointerSession(session, { suppressClick: session.active });
     groupPointerSessionRef.current = session;
     window.addEventListener("pointermove", session.handleMove, true);
@@ -405,7 +406,7 @@ export function LetterTemplateDialog({
       return;
     }
     if (event.pointerType === "mouse" && event.buttons === 0) {
-      finishGroupPointerInteraction(event, true);
+      finishGroupPointerInteraction(event);
       return;
     }
     const offsetX = event.clientX - session.startX;
@@ -443,7 +444,7 @@ export function LetterTemplateDialog({
     });
   };
 
-  const finishGroupPointerInteraction = (event, canceled = false) => {
+  const finishGroupPointerInteraction = (event) => {
     const session = groupPointerSessionRef.current;
     if (!session || session.pointerId !== event.pointerId) {
       return;

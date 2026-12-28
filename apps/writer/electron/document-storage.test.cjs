@@ -32,6 +32,17 @@ function fakeZipEntry({ declaredBytes, compressedBytes = declaredBytes, chunks }
   };
 }
 
+test("an exclusive open collision never deletes another write's temporary file", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "paperwriter-exclusive-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const existing = path.join(dir, ".letter.same.tmp");
+  await fs.writeFile(existing, "in progress");
+  await assert.rejects(atomicWriteFile(path.join(dir, "letter"), "replacement", {
+    createId: () => "same",
+  }), { code: "EEXIST" });
+  assert.equal(await fs.readFile(existing, "utf8"), "in progress");
+});
+
 test("atomically replaces a file and removes its temporary file", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "paperwriter-atomic-"));
   const target = path.join(directory, "note.letterpaper");

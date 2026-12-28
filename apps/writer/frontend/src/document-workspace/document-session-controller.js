@@ -87,16 +87,20 @@ export function createDocumentSessionPersistencePatch({
   };
 }
 
-/**
- * Normalizes legacy tab entries and preserves the historical activePath
- * fallback. Matching intentionally checks only entry.path (not recoveryPath).
- */
 export function createDocumentSessionRestoreEntries(session = {}) {
   const activePath = session?.activePath || "";
-  const restoreEntries = [...summarizeSessionTabs(session?.tabs || [])];
+  const entries = summarizeSessionTabs(session?.tabs || []);
+  const recoveryPaths = entries.map((entry) => entry.recoveryPath).filter(Boolean);
+  // Older sessions may have saved a second, ordinary tab for a recovery file.
+  const restoreEntries = entries.filter((entry) => (
+    entry.recoveryPath || !recoveryPaths.some((filePath) => sameDocumentPath(entry.path, filePath))
+  ));
   if (
     activePath
-    && !restoreEntries.some((entry) => sameDocumentPath(entry.path, activePath))
+    && !restoreEntries.some((entry) => (
+      sameDocumentPath(entry.path, activePath)
+      || sameDocumentPath(entry.recoveryPath, activePath)
+    ))
   ) {
     restoreEntries.push({ path: activePath, temporary: false });
   }
@@ -204,7 +208,7 @@ export function createDocumentSessionController({
 
     const normalized = normalizeDocument(result.document, letterTemplates);
     const restoredFromRecovery = Boolean(
-      restoreEntry.recoveryPath || restoreEntry.temporary,
+      restoreEntry.recoveryPath || restoreEntry.temporary || result.recoveryId,
     );
     if (!restoredFromRecovery) {
       return createDocumentTab(
@@ -218,7 +222,9 @@ export function createDocumentSessionController({
       );
     }
 
-    const logicalPath = restoreEntry.temporary ? "" : restoreEntry.path;
+    const logicalPath = restoreEntry.temporary || !restoreEntry.recoveryPath
+      ? ""
+      : restoreEntry.path;
     const recoverySourcePath = restoreEntry.recoverySourcePath || logicalPath;
     const recoveryBaseRevision = normalizeSessionDiskRevision(
       restoreEntry.recoveryBaseRevision,

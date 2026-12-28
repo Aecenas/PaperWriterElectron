@@ -699,6 +699,24 @@ test("new folder navigation invalidates a pending session-folder restore without
   );
 });
 
+test("open and import failures warn without replacing the draft, cancellation stays silent", async () => {
+  for (const name of ["openDocument", "importDocument"]) {
+    const harness = createHarness({
+      io: { [name]: async () => { throw new Error("Invalid document"); } },
+    });
+    const before = harness.read().tabs;
+    assert.equal(await harness.controller.openPort[name](), undefined);
+    assert.deepEqual(harness.read().tabs, before);
+    assert.equal(harness.events.some(([event]) => event === "add"), false);
+    assert.ok(harness.events.some(([event, message, tone]) => (
+      event === "status" && tone === "warning" && message.includes("Invalid document")
+    )));
+    const canceled = createHarness({ io: { [name]: { canceled: true } } });
+    await canceled.controller.openPort[name]();
+    assert.equal(canceled.events.some(([event]) => event === "status" || event === "add"), false);
+  }
+});
+
 test("new, picker-open, import, path-open, and existing-path selection keep their call shapes", async () => {
   const openedRevision = diskRevision(1);
   const harness = createHarness({
@@ -1025,6 +1043,38 @@ test("backup blocks dirty sources and commits the captured tab identity before t
   assert.ok(names.indexOf("disk-revision") < names.indexOf("tabs"));
   assert.ok(names.indexOf("tabs") < names.indexOf("current-document"));
   assert.ok(names.indexOf("current-document") < names.indexOf("session"));
+});
+
+test("edits made while disk deletion runs survive as unsaved drafts in both panes", async () => {
+  const entry = { type: "folder", path: "C:\\Root\\Drafts" };
+  const tabs = ["main", "right", "confirmed"].map((id) => ({
+    id,
+    path: entry.path + "\\" + id + ".letterpaper",
+    document: { title: id, html: "<p>Updated " + id + "</p>" },
+    dirty: true,
+    diskRevision: diskRevision(1),
+    snapshotRevision: 2,
+  }));
+  const harness = createHarness({
+    tabs, activeTabId: "main", currentPath: tabs[0].path, currentDocument: tabs[0].document,
+    rightSplitTabId: "right",
+  });
+  await harness.controller.mutationPort.commitDeleteResult({
+    entry, result: { ok: true }, snapshot: tabs,
+    promptedRevisions: new Map([["main", 0], ["right", 1], ["confirmed", 2]]),
+  });
+  const after = harness.read();
+  assert.deepEqual(after.tabs.map((tab) => tab.id), ["main", "right"]);
+  assert.equal(after.currentPath, "");
+  assert.equal(after.activeTabId, "main");
+  assert.equal(after.rightSplit, "right");
+  for (const tab of after.tabs) {
+    assert.equal(tab.path, "");
+    assert.equal(tab.dirty, true);
+    assert.equal(tab.diskRevision, null);
+    assert.equal(tab.document.html, "<p>Updated " + tab.id + "</p>");
+  }
+  assert.deepEqual(harness.events.filter(([kind]) => kind === "release-runtime"), [["release-runtime", "confirmed"]]);
 });
 
 test("delete disk mutation and success reconciliation remain separate and use the input path", async () => {

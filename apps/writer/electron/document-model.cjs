@@ -18,17 +18,15 @@ const DOCUMENT_FILTERS = [
   { name: "旧版 PaperWriter 文档", extensions: ["paperdoc"] },
   { name: "All Files", extensions: ["*"] },
 ];
-const DOCUMENT_SCHEMA_VERSION = 3;
-const DEFAULT_CITATION_STYLE = Object.freeze({
-  styleId: "gb-t-7714-2015-numeric",
-  locale: "zh-CN",
-});
+const {
+  DEFAULT_CITATION_STYLE, DOCUMENT_SCHEMA_VERSION, normalizeDocumentId,
+  citationResearchIdentity, normalizeCslObject,
+} = require("./document-values.mjs");
 const SAVED_AI_IMAGE_LIMIT = 2048;
 const SAVED_AI_QUOTE_LIMIT = 1000;
 const SAVED_AI_MESSAGE_LIMIT = 200;
 const SAVED_AI_MESSAGE_TOTAL_CHARS = 8 * 1024 * 1024;
 const SAVED_AI_OUTPUT_MAX_CHARS = 8 * 1024 * 1024;
-const DOCUMENT_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function sanitizeName(name, fallback = "未命名") {
   return sanitizeFilesystemName(name, fallback, 80);
@@ -305,13 +303,6 @@ function normalizeSavedAiState(state = {}) {
   };
 }
 
-function normalizeDocumentId(value) {
-  const id = typeof value === "string"
-    ? value.trim().toLowerCase()
-    : "";
-  return DOCUMENT_UUID_PATTERN.test(id) ? id : "";
-}
-
 function normalizeDocumentFootnotes(value) {
   if (!Array.isArray(value)) {
     return [];
@@ -346,33 +337,7 @@ function normalizeDocumentFootnotes(value) {
 }
 
 function normalizeCitationResearchIdentity(source = {}) {
-  const input = source
-    && typeof source === "object"
-    && !Array.isArray(source)
-    ? source
-    : {};
-  if (
-    Object.prototype.hasOwnProperty.call(
-      input,
-      "researchLibraryId",
-    )
-  ) {
-    const researchLibraryId = normalizeDocumentId(
-      input.researchLibraryId,
-    );
-    const researchSourceId = normalizeDocumentId(
-      input.researchSourceId,
-    );
-    return researchLibraryId && researchSourceId
-      ? { researchLibraryId, researchSourceId }
-      : {};
-  }
-  const researchSourceId = String(
-    input.researchSourceId || "",
-  ).trim();
-  return /^[a-zA-Z0-9_-]{8,128}$/.test(researchSourceId)
-    ? { researchSourceId }
-    : {};
+  return citationResearchIdentity(source, (value) => String(value || "").trim());
 }
 
 function normalizeCitationSources(value) {
@@ -421,7 +386,7 @@ function normalizeCitationSources(value) {
       citationKey: typeof source.citationKey === "string"
         ? source.citationKey.trim().replace(/[^a-zA-Z0-9_.:+/-]/g, "-").slice(0, 200)
         : "",
-      csl: normalizeCslObject(source.csl),
+      csl: normalizeCslObject(source.csl, (key) => key.trim().slice(0, 100)),
       type: [
         "book",
         "article",
@@ -459,32 +424,6 @@ function normalizeCitationSources(value) {
       ...normalizeCitationResearchIdentity(source),
     }];
   });
-}
-
-function normalizeCslObject(value) {
-  const visit = (input, depth = 0) => {
-    if (depth > 8) return undefined;
-    if (typeof input === "string") return input.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").slice(0, 20000);
-    if (typeof input === "number") return Number.isFinite(input) ? input : undefined;
-    if (typeof input === "boolean" || input === null) return input;
-    if (Array.isArray(input)) return input.slice(0, 500).map((item) => visit(item, depth + 1)).filter((item) => item !== undefined);
-    if (!input || typeof input !== "object") return undefined;
-    const result = {};
-    for (const [rawKey, rawValue] of Object.entries(input).slice(0, 500)) {
-      const key = String(rawKey).trim().slice(0, 100);
-      if (!key || ["__proto__", "prototype", "constructor"].includes(key)) continue;
-      const normalized = visit(rawValue, depth + 1);
-      if (normalized !== undefined) result[key] = normalized;
-    }
-    return result;
-  };
-  const result = visit(value);
-  if (!result || typeof result !== "object" || Array.isArray(result)) return {};
-  try {
-    return JSON.stringify(result).length <= 64 * 1024 ? result : {};
-  } catch {
-    return {};
-  }
 }
 
 function normalizeCitationStyle(value) {

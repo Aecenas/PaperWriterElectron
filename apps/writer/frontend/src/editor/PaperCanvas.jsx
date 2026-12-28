@@ -22,6 +22,15 @@ import { getPaperPresentation } from "./paper-presentation.js";
 import { SelectionBubbleToolbar } from "./SelectionBubbleToolbar.jsx";
 import { TableContextToolbar } from "./TableContextToolbar.jsx";
 
+// A per-render positionToPage closure here would retain the previous canvas
+// state (and its document) through every subsequent tab switch.
+const INITIAL_PAGE_MAP = Object.freeze({
+  generation: 0,
+  pageCount: 1,
+  pages: Object.freeze([]),
+  positionToPage: () => 1,
+});
+
 export function PaperCanvas({
   editor,
   document,
@@ -57,14 +66,9 @@ export function PaperCanvas({
   const pageWheelDeltaRef = useRef(0);
   const pageWheelLockUntilRef = useRef(0);
   const pageWheelResetTimerRef = useRef(null);
-  const [pageMap, setPageMap] = useState(() => ({
-    generation: 0,
-    pageCount: 1,
-    pages: [],
-    positionToPage: () => 1,
-  }));
+  const [pageMap, setPageMap] = useState(INITIAL_PAGE_MAP);
   const [pageToolbarCollapsed, setPageToolbarCollapsed] = useState(false);
-  const { selectedTemplate, presentation, paperStyle } = useMemo(() => getPaperPresentation(document, letterTemplates), [document, letterTemplates]);
+  const { presentation, paperStyle } = useMemo(() => getPaperPresentation(document, letterTemplates), [document, letterTemplates]);
   const normalizedPageViewState = normalizePageViewState(pageViewState, pageMap.pageCount);
   const paginated = pageViewEnabled
     && !printMode
@@ -105,12 +109,7 @@ export function PaperCanvas({
     return () => window.cancelAnimationFrame(frame);
   }, [document.documentId, editor, readOnly, resolvedCanvasRef]);
   useEffect(() => {
-    setPageMap({
-      generation: 0,
-      pageCount: 1,
-      pages: [],
-      positionToPage: () => 1,
-    });
+    setPageMap(INITIAL_PAGE_MAP);
   }, [document.documentId, editor]);
   useEffect(() => installElectronDocumentContextMenuBridge({
     bridge: typeof window !== "undefined" ? window.paperWriter : null,
@@ -214,7 +213,6 @@ export function PaperCanvas({
   const editorSurface = (
     <PageArticle
       document={document}
-      selectedTemplate={selectedTemplate}
       presentation={presentation}
       paperStyle={paperStyle}
       showHeader

@@ -101,16 +101,19 @@ export function PaginatedSurface({
         service.schedule("editor");
       }
     };
-    editor.on?.("transaction", schedule);
+    const onTransaction = ({ transaction }) => {
+      if (transaction.docChanged) schedule();
+    };
+    editor.on?.("transaction", onTransaction);
     globalThis.addEventListener?.("resize", schedule);
     globalThis.document?.fonts?.addEventListener?.("loadingdone", schedule);
     const observer = typeof ResizeObserver === "undefined"
       ? null
-      : new ResizeObserver(() => service.schedule("resize"));
+      : new ResizeObserver(schedule);
     observer?.observe(root);
     const mutationObserver = typeof MutationObserver === "undefined"
       ? null
-      : new MutationObserver(() => service.schedule("content"));
+      : new MutationObserver(schedule);
     mutationObserver?.observe(
       root.querySelector?.(".paper-editor") || root,
       { attributes: true, childList: true, subtree: true },
@@ -119,7 +122,7 @@ export function PaginatedSurface({
       service.schedule("mount");
     }
     return () => {
-      editor.off?.("transaction", schedule);
+      editor.off?.("transaction", onTransaction);
       globalThis.removeEventListener?.("resize", schedule);
       globalThis.document?.fonts?.removeEventListener?.("loadingdone", schedule);
       observer?.disconnect();

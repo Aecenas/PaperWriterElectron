@@ -31,7 +31,7 @@ function apiKeyFingerprint(value) {
 
 function createAiTestConfigIdentity(config = {}) {
   const source = config && typeof config === "object" ? config : {};
-  let requestParamsJson = "{}";
+  let requestParamsJson;
   try {
     requestParamsJson = JSON.stringify(source.requestParams && typeof source.requestParams === "object" ? source.requestParams : {});
   } catch {

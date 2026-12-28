@@ -51,6 +51,8 @@ test("immersive mode removes window chrome without removing the writing workspac
     `${appSource}\n${aiLayoutPortSource}`,
     /immersiveNavVisible|immersiveNavTimerRef|restoreImmersiveLayout/,
   );
-  assert.match(appSource, /aiLayoutPort\.transitionImmersiveLayout\(\{/);
+  const lifecycle = fs.readFileSync(new URL("./controllers/workspace-shortcuts.js", import.meta.url), "utf8");
+  assert.match(appSource, /useImmersiveLifecycle\(\{/);
+  assert.match(lifecycle, /aiLayoutPort\.transitionImmersiveLayout\(\{/);
   assert.match(aiLayoutPortSource, /previousImmersiveModeRef\.current = immersiveMode/);
 });
