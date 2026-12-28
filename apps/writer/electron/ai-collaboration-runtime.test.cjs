@@ -12,6 +12,13 @@ function inside(root, target) {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
+async function createTestWorkspace(t) {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "paperwriter-collaboration-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  // Windows TEMP can use an 8.3 alias. Production directory authorization returns the canonical path.
+  return fs.realpath(directory);
+}
+
 async function runtimeHarness(root, overrides = {}) {
   const runtime = createAiCollaborationRuntime({
     completeTask: overrides.completeTask || (async () => ({ text: "{}", model: {} })),
@@ -47,8 +54,7 @@ async function runtimeHarness(root, overrides = {}) {
 }
 
 test("collaboration planning reports model stages and keeps valid edits without a second request for an empty sibling", async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperwriter-collaboration-"));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const root = await createTestWorkspace(t);
   const events = [];
   const logs = [];
   let requests = 0;
@@ -99,8 +105,7 @@ test("collaboration planning reports model stages and keeps valid edits without 
 });
 
 test("collaboration commit stages derived files, copies rich blocks, and keeps only referenced metadata", async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperwriter-collaboration-"));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const root = await createTestWorkspace(t);
   const facade = await runtimeHarness(root);
   const sourceDocument = {
     documentId: "10000000-0000-4000-8000-000000000001",
@@ -152,8 +157,7 @@ test("collaboration commit stages derived files, copies rich blocks, and keeps o
 });
 
 test("collaboration prepare rejects conflicts and hidden target folders without overwriting", async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperwriter-collaboration-"));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const root = await createTestWorkspace(t);
   const facade = await runtimeHarness(root);
   await fs.writeFile(path.join(root, "已存在.letterpaper"), "unchanged", "utf8");
   const payload = {
@@ -172,8 +176,7 @@ test("collaboration prepare rejects conflicts and hidden target folders without 
 });
 
 test("restored collaboration review becomes stale when a read source changed on disk", async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperwriter-collaboration-"));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const root = await createTestWorkspace(t);
   const facade = await runtimeHarness(root);
   const sourcePath = path.join(root, "来源.letterpaper");
   const source = {
@@ -210,8 +213,7 @@ test("restored collaboration review becomes stale when a read source changed on 
 });
 
 test("collaboration rolls back only files it published when a target appears after preparation", async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperwriter-collaboration-"));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const root = await createTestWorkspace(t);
   const facade = await runtimeHarness(root);
   const prepared = await facade.prepareCommit({
     workspaceRoot: root,
@@ -228,8 +230,7 @@ test("collaboration rolls back only files it published when a target appears aft
 });
 
 test("unsupported hard links roll back partial collaboration output and its staging files", async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperwriter-collaboration-"));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const root = await createTestWorkspace(t);
   let links = 0;
   const facade = await runtimeHarness(root, {
     fs: {
@@ -252,8 +253,7 @@ test("unsupported hard links roll back partial collaboration output and its stag
 });
 
 test("startup rolls back interrupted hard links and preserves independent files and old journal targets", async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperwriter-collaboration-"));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const root = await createTestWorkspace(t);
   const facade = await runtimeHarness(root);
   const prepared = await facade.prepareCommit({
     workspaceRoot: root,
