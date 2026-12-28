@@ -219,6 +219,13 @@ try {
   assert.match(await page.locator(".canvas.active-pane .ProseMirror").innerText(), /未保存的修改/);
 
   stage("checking a same-frame switch and save against both files on disk");
+  const sidebarToggle = page.locator('.nav-sidebar-toggle[aria-controls="left-sidebar"]');
+  const collapseSidebar = async () => {
+    if (await sidebarToggle.getAttribute("aria-expanded") === "true") await sidebarToggle.click();
+    await page.locator("#left-sidebar").waitFor({ state: "detached" });
+  };
+  // On narrow Windows displays the open sidebar overlays the first document tab.
+  await collapseSidebar();
   const currentBytes = await readFile(currentDocument);
   await page.getByRole("tab", { name: /当前信笺/ }).click();
   await waitForActiveDocument(page, "当前信笺");
@@ -252,9 +259,7 @@ try {
   await page.waitForFunction(() => document.querySelector(".nav-sidebar-toggle"));
   const actualSize = await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
   assert.ok(actualSize[0] >= geometry.minimum[0] && actualSize[1] >= geometry.minimum[1]);
-  const sidebarToggle = page.locator('.nav-sidebar-toggle[aria-controls="left-sidebar"]');
-  if (await sidebarToggle.getAttribute("aria-expanded") === "true") await sidebarToggle.click();
-  await page.locator("#left-sidebar").waitFor({ state: "detached" });
+  await collapseSidebar();
   await sidebarToggle.click();
   await page.locator("#left-sidebar").waitFor({ state: "visible" });
   await sidebarToggle.click();
