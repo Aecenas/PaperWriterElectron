@@ -400,7 +400,8 @@ test.describe("P1 interaction regressions", () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test("stopped AI work ignores late chunks and completion from the canceled request", async ({ page }) => {
+  test("stopping AI before the first reply prevents later output and completion", async ({ page }) => {
+    await page.clock.install({ time: new Date("2026-07-25T08:00:00Z") });
     await installBrowserPreviewState(page, { aiConfig: createTestAiConfig() });
     const pageErrors = await openPaperWriter(page);
     await page.locator(".canvas.active-pane .ProseMirror").fill("需要进行离线优化的正文。");
@@ -410,12 +411,15 @@ test.describe("P1 interaction regressions", () => {
     await chooser.getByRole("button", { name: /AI优化/ }).click();
     await expect(page.getByRole("button", { name: "开始优化" })).toBeVisible();
 
+    // The preview sends its first chunk after 120 ms. Keep Stop ahead of it even on slow CI runners.
+    await page.clock.pauseAt(new Date("2026-07-25T08:01:00Z"));
     await page.getByRole("button", { name: "开始优化" }).click();
     await expect(page.getByRole("button", { name: "停止" })).toBeVisible();
     await page.getByRole("button", { name: "停止" }).click();
     await expect(page.getByRole("button", { name: "开始优化" })).toBeVisible();
 
-    await page.waitForTimeout(700);
+    await page.clock.runFor(700);
+    await expect(page.getByRole("button", { name: "开始优化" })).toBeVisible();
     await expect(page.getByText("这是一段浏览器预览 AI 回复。")).toHaveCount(0);
     await expect(page.getByText("AI 优化结果已生成")).toHaveCount(0);
 

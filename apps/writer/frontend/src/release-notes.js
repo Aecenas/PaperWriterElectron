@@ -12,7 +12,7 @@ export const RELEASE_NOTES = [
     version: "1.2.5",
     phaseId: "writing-stability",
     scale: "major",
-    date: "2026-12-28",
+    date: "2026-12-29",
     title: "信笺保存保护与长文性能升级",
     changes: [
       "修复切换标签后立即保存时可能写入上一篇信笺正文的问题，左右编辑组均已覆盖。",
